@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import time
 from pathlib import Path
 from typing import Any
@@ -162,14 +163,37 @@ def tidy_plan(
     folder: Path,
     rules: dict[str, list[str]],
     moves: list[dict[str, Any]] | None = None,
+    *,
+    content_hash: bool = False,
 ) -> dict[str, Any]:
-    """Build a transaction plan for a tidy preview. Does not move files."""
+    """Build a transaction plan for a tidy preview. Does not move files.
+
+    ``content_hash`` records SHA-256 fingerprints. The in-report plan skips
+    it to stay quick; a plan that is saved and applied later should not.
+    """
     from .transaction import build_plan
 
     root = folder.expanduser().resolve()
     chosen = tidy_preview(root, rules) if moves is None else moves
     rows = [(Path(item["src"]), Path(item["dest"]), item["category"]) for item in chosen]
-    return build_plan(root, rows, mode="move", on_conflict="rename", profile="tidy")
+    return build_plan(
+        root,
+        rows,
+        mode="move",
+        on_conflict="rename",
+        profile="tidy",
+        content_hash=content_hash,
+    )
+
+
+def without_plan_file(moves: list[dict[str, Any]], path: Path) -> list[dict[str, Any]]:
+    """Leave a saved plan file out of its own tidy moves.
+
+    Saving over an older plan in the folder root would otherwise list that
+    file as a source and then rewrite it, so the new plan is stale at once.
+    """
+    target = path.expanduser().resolve()
+    return [item for item in moves if not _same_file(Path(item["src"]), target)]
 
 
 def write_tidy_plan(
@@ -177,12 +201,23 @@ def write_tidy_plan(
     rules: dict[str, list[str]],
     path: Path,
     moves: list[dict[str, Any]] | None = None,
+    *,
+    content_hash: bool = True,
 ) -> dict[str, Any]:
-    """Write :func:`tidy_plan` atomically. The folder is left unchanged."""
-    from .transaction import write_plan
+    """Write :func:`tidy_plan` atomically. The folder is left unchanged.
 
-    plan = tidy_plan(folder, rules, moves)
-    write_plan(path, plan)
+    Saved plans use SHA-256 fingerprints by default, like ``file-organiser plan``.
+    """
+    from .transaction import PlanError, write_plan
+
+    target = path.expanduser().resolve()
+    chosen = tidy_preview(folder, rules) if moves is None else moves
+    plan = tidy_plan(
+        folder, rules, without_plan_file(chosen, target), content_hash=content_hash
+    )
+    if any(Path(row["destination"]) == target for row in plan["files"]):
+        raise PlanError(f"the plan file would take the place of a planned move: {target}")
+    write_plan(target, plan)
     return plan
 
 
@@ -305,7 +340,17 @@ def audit_folder(
     }
     moves = tidy_preview(root, rules) if preview else []
     report["preview"] = moves
-    report["plan"] = tidy_plan(root, rules, moves) if preview else None
+    report["plan"] = None
+    if preview:
+        from .safety import SafetyError
+        from .transaction import PlanError
+
+        try:
+            report["plan"] = tidy_plan(root, rules, moves)
+        except (PlanError, SafetyError, OSError) as exc:
+            # A loose file changed between the preview and the plan. The
+            # preview still stands; the next audit builds the plan again.
+            report["plan_error"] = str(exc)
     report["headline"] = _headline(report)
     return report
 
@@ -338,10 +383,25 @@ def format_audit(report: dict[str, Any]) -> str:
     if report.get("preview"):
         lines.append("Tidy preview (not applied):")
         lines.extend(f"  {item['name']} -> {item['rel_dest']}" for item in report["preview"][:12])
-    if report.get("plan"):
-        lines.append(f"Tidy plan rows: {report['plan'].get('count', 0)}")
+    plan = report.get("plan")
+    if plan:
+        verification = plan.get("verification", "unknown")
+        lines.append(f"Tidy plan rows: {plan.get('count', 0)} ({verification})")
+    if report.get("plan_error"):
+        lines.append(f"Tidy plan not built: {report['plan_error']}")
+    if report.get("plan_file"):
+        saved = shlex.quote(report["plan_file"])
+        lines.append(f"Saved tidy plan: {report['plan_file']}")
+        lines.append(f"Check it with `file-organiser apply {saved}`; add --apply to move the files.")
     lines.append("This audit does not delete or move anything.")
     return "\n".join(lines)
+
+
+def _same_file(left: Path, right: Path) -> bool:
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return left == right
 
 
 def _public_file(item: dict[str, Any]) -> dict[str, Any]:

@@ -113,6 +113,11 @@ file-organiser apply /tmp/downloads-plan.json          # validate only
 file-organiser apply /tmp/downloads-plan.json --apply  # commit
 ```
 
+`audit --save` writes the root-only tidy preview in the same plan format, with
+SHA-256 fingerprints, and the desktop Clutter tab can download the same plan.
+A plan saved inside the audited folder is never one of its own moves. Check and
+apply it with the same `apply` commands.
+
 Use `--fast-fingerprint` with `plan` only when scan speed matters more than
 content-level drift detection; it records size and modification time instead.
 JSON and Markdown reports include the transaction id and whether the result was

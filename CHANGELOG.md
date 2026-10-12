@@ -7,13 +7,21 @@
 - The clutter audit now reports how many bytes are loose in the folder root.
 - Those bytes are split by category, largest first, in the text report and the Clutter tab.
 
+### Fixes
+
+- The text audit prints names literally. Square brackets in a file or plan path were read as Rich markup, which could hide part of a name or stop the report.
+- If a file changes while the audit builds its plan, the tidy preview is still shown and the report says why the plan was not built.
+
 ## 4.5.0 — savable tidy plan
 
 ### Transaction plan
 
 - `file-organiser audit --save plan.json` writes the tidy preview as a normal transaction plan.
-- The desktop Clutter tab can download that same plan. Applying it still goes through the existing plan command.
-- Saving or downloading the plan does not create folders or move files.
+- The desktop Clutter tab can download that same plan. Applying it still goes through the existing `file-organiser apply` command.
+- Saving or downloading the plan does not create category folders or move files.
+- Saved and downloaded tidy plans use SHA-256 fingerprints, like `file-organiser plan`. The desktop builds the download only when asked, so opening the Clutter tab does not hash files.
+- A plan saved inside the audited folder is left out of its own moves, so saving again over an older plan still gives a plan that applies.
+- `audit --save` refuses a save path that a planned move would use, and reports write errors instead of a traceback.
 
 ## 4.4.0 — tidy preview
 

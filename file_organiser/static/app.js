@@ -444,6 +444,7 @@ document.querySelector('[data-tab="clutter"]').addEventListener("click", async (
     <p><strong>${esc(audit.score)}/100 ${esc(audit.grade)}</strong></p>
     <p class="meta">${esc(audit.headline)}</p>
     <p class="meta">${esc(audit.loose_bytes_label || "")} loose in this folder. ${esc(audit.movable_count)} already match a category. The tidy list is a preview; this tab does not move files.</p>
+    <p>Loose by category</p>
     <ul>${(audit.loose_categories || []).map((row) => `<li>${esc(row.category)} · ${esc(String(row.count))} · ${esc(row.label)}</li>`).join("") || "<li>No loose files</li>"}</ul>
     <p>Loose</p>
     <ul>${loose || "<li>None</li>"}</ul>
@@ -454,21 +455,42 @@ document.querySelector('[data-tab="clutter"]').addEventListener("click", async (
     <p>Tidy preview</p>
     <ul>${preview || "<li>None</li>"}</ul>
   `;
-  if (audit.plan && audit.plan.count) {
+  if ((audit.preview || []).length) {
     const download = document.createElement("button");
     download.type = "button";
     download.className = "btn ghost";
     download.textContent = "Download tidy plan";
-    download.addEventListener("click", () => {
-      const blob = new Blob([JSON.stringify(audit.plan, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
+    const note = document.createElement("p");
+    note.className = "meta";
+    download.addEventListener("click", async () => {
+      // The server fingerprints every planned file (SHA-256) only now, so
+      // opening this tab stays quick and the saved plan is as strict as `plan`.
+      download.disabled = true;
+      note.textContent = "Fingerprinting loose files…";
+      const res = await apiFetch("/api/audit/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: scan.root }),
+      })
+        .then((r) => r.json())
+        .catch(() => ({ ok: false, error: "Could not reach the local app." }));
+      download.disabled = false;
+      if (!res.ok) {
+        note.textContent = res.error || "Could not build the tidy plan.";
+        return;
+      }
+      const blob = new Blob([JSON.stringify(res.plan, null, 2)], { type: "application/json" });
+      const href = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = url;
+      link.href = href;
       link.download = "tidy-plan.json";
+      document.body.append(link);
       link.click();
-      URL.revokeObjectURL(url);
+      link.remove();
+      URL.revokeObjectURL(href);
+      note.textContent = `Downloaded a tidy plan with ${res.plan.count} move(s). Nothing has moved. Check it with "file-organiser apply <path to tidy-plan.json>", then add --apply to move the files.`;
     });
-    box.appendChild(download);
+    box.append(download, note);
   }
 });
 

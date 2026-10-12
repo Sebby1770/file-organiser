@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import __version__
 from .advise import build_advice, is_protected, is_safe_delete
-from .audit import audit_folder
+from .audit import audit_folder, tidy_plan
 from .disk import candidate_roots, prune_tree, scan_usage, text_map
 from .duplicates import choose_keeper, file_sha256, find_duplicates, reclaimable_bytes
 from .explain import explain_path
@@ -365,6 +365,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 "/api/dupes/purge",
                 "/api/advise/purge",
                 "/api/audit",
+                "/api/audit/plan",
             }
             if route in exclusive_routes:
                 if not STATE.mutation_lock.acquire(blocking=False):
@@ -430,6 +431,9 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 return
             if route == "/api/audit":
                 self._json(_audit_body(body))
+                return
+            if route == "/api/audit/plan":
+                self._json(_audit_plan_body(body))
                 return
             self._json({"error": "not found"}, 404)
 
@@ -932,31 +936,58 @@ def launch(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = None
     serve_app(host, port, folder, open_browser=True)
 
 
-def _audit_body(body: dict[str, Any]) -> dict[str, Any]:
-    """Read-only clutter audit of the folder already scanned in this session."""
+def _audit_target(body: dict[str, Any]) -> tuple[Path | None, str]:
+    """Resolve an audit folder inside the root already scanned this session."""
     raw = str(body.get("path") or "").strip()
     if not raw:
-        return {"ok": False, "error": "path required"}
+        return None, "path required"
     folder = Path(raw).expanduser()
     try:
         folder = folder.resolve()
     except OSError as exc:
-        return {"ok": False, "error": str(exc)}
+        return None, str(exc)
     if not folder.is_dir():
-        return {"ok": False, "error": "not a directory"}
+        return None, "not a directory"
     with STATE.lock:
         root = STATE.root
         busy = STATE.organize_busy
     if root is None:
-        return {"ok": False, "error": "scan a folder first"}
+        return None, "scan a folder first"
     if busy:
-        return {"ok": False, "error": "wait for the organise transaction to finish"}
+        return None, "wait for the organise transaction to finish"
     try:
         folder.relative_to(root)
     except ValueError:
-        return {"ok": False, "error": "folder is outside the scanned root"}
+        return None, "folder is outside the scanned root"
+    return folder, ""
+
+
+def _audit_body(body: dict[str, Any]) -> dict[str, Any]:
+    """Read-only clutter audit of the folder already scanned in this session."""
+    folder, error = _audit_target(body)
+    if folder is None:
+        return {"ok": False, "error": error}
     report = audit_folder(folder, load_rules(None), preview=bool(body.get("preview")))
     return {"ok": True, "audit": report}
+
+
+def _audit_plan_body(body: dict[str, Any]) -> dict[str, Any]:
+    """SHA-256 tidy plan for the Clutter tab to download. Nothing is moved.
+
+    The plan is built when asked for, so opening the tab never hashes files,
+    and it is fingerprinted like a CLI `plan` because it may be applied later.
+    """
+    folder, error = _audit_target(body)
+    if folder is None:
+        return {"ok": False, "error": error}
+    danger = dangerous_target(folder)
+    if danger:
+        return {"ok": False, "error": danger}
+    try:
+        plan = tidy_plan(folder, load_rules(None), content_hash=True)
+    except (OSError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "plan": plan}
 
 
 def map_text(folder: Path) -> str:

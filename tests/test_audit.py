@@ -23,6 +23,7 @@ from file_organiser.audit import (
 )
 from file_organiser.cli import main
 from file_organiser.rules import DEFAULT_RULES
+from file_organiser.transaction import prepare_plan, read_plan
 
 
 def test_normalize_stem_collapses_copy_markers():
@@ -131,6 +132,126 @@ def test_saved_tidy_plan_round_trips_without_moving(tmp_path: Path):
     assert main(["audit", str(tmp_path), "--save", str(tmp_path / "again.json")]) == 0
     assert (tmp_path / "again.json").is_file()
     assert (tmp_path / "notes.txt").is_file()
+
+
+def _tidy_box(tmp_path: Path) -> tuple[Path, Path]:
+    box = tmp_path / "box"
+    box.mkdir()
+    (box / "notes.txt").write_text("notes", encoding="utf-8")
+    (box / "photo.png").write_bytes(b"png")
+    (box / "mystery.bin").write_bytes(b"z")
+    config = tmp_path / "rules.json"
+    config.write_text(
+        json.dumps({"Documents": [".txt"], "Images": [".png"], "Data": [".json"]}),
+        encoding="utf-8",
+    )
+    return box, config
+
+
+def test_saved_tidy_plan_is_sha256_verified(tmp_path: Path):
+    box, _config = _tidy_box(tmp_path)
+    plan = write_tidy_plan(box, {"Documents": [".txt"]}, tmp_path / "plan.json")
+    assert plan["verification"] == "sha256"
+    assert all("sha256" in row["source_state"] for row in plan["files"])
+    quick = audit_folder(box, {"Documents": [".txt"]}, preview=True)["plan"]
+    assert quick["verification"] == "size+mtime_ns"
+
+
+def test_audit_save_inside_folder_applies_and_undoes(tmp_path: Path, capsys):
+    box, config = _tidy_box(tmp_path)
+    saved = box / "tidy-plan.json"
+    args = ["audit", str(box), "--config", str(config), "--save", str(saved), "--json"]
+    assert main(args) == 0
+    capsys.readouterr()
+    # Saving again over the plan in the folder root must not list that file
+    # as one of its own moves; otherwise rewriting it makes the plan stale.
+    assert main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    on_disk = read_plan(saved)
+    assert report["plan"]["id"] == on_disk["id"]
+    assert report["plan_file"] == str(saved.resolve())
+    assert sorted(Path(row["source"]).name for row in on_disk["files"]) == [
+        "notes.txt",
+        "photo.png",
+    ]
+    assert "tidy-plan.json" not in {item["name"] for item in report["preview"]}
+    prepare_plan(on_disk)
+    assert sorted(path.name for path in box.iterdir()) == [
+        "mystery.bin",
+        "notes.txt",
+        "photo.png",
+        "tidy-plan.json",
+    ]
+
+    assert main(["apply", str(saved)]) == 0
+    assert (box / "notes.txt").is_file()
+    assert main(["apply", str(saved), "--apply"]) == 0
+    assert (box / "Documents" / "notes.txt").read_text(encoding="utf-8") == "notes"
+    assert (box / "Images" / "photo.png").read_bytes() == b"png"
+    assert (box / "mystery.bin").is_file()
+    assert (box / "tidy-plan.json").is_file()
+
+    assert main(["undo", str(box)]) == 0
+    assert (box / "notes.txt").read_text(encoding="utf-8") == "notes"
+    assert (box / "photo.png").read_bytes() == b"png"
+    assert not (box / "Documents").exists()
+    assert not (box / "Images").exists()
+
+
+def test_audit_save_refuses_a_plan_path_that_is_a_planned_destination(tmp_path: Path):
+    box, config = _tidy_box(tmp_path)
+    (box / "old-plan.json").write_text("{}", encoding="utf-8")
+    clash = box / "Data" / "old-plan.json"
+    args = ["audit", str(box), "--config", str(config), "--save", str(clash)]
+    assert main(args) == 1
+    assert not clash.exists()
+    assert not (box / "Data").exists()
+
+
+def test_audit_save_reports_write_errors(tmp_path: Path, capsys):
+    box, config = _tidy_box(tmp_path)
+    blocked = tmp_path / "already-a-folder"
+    blocked.mkdir()
+    assert main(["audit", str(box), "--config", str(config), "--save", str(blocked)]) == 1
+    assert "could not save the tidy plan" in capsys.readouterr().out
+    assert blocked.is_dir()
+    assert sorted(path.name for path in box.iterdir()) == [
+        "mystery.bin",
+        "notes.txt",
+        "photo.png",
+    ]
+
+
+def test_audit_text_saves_and_prints_bracketed_names(tmp_path: Path, capsys):
+    box, config = _tidy_box(tmp_path)
+    (box / "[draft] notes.txt").write_text("d", encoding="utf-8")
+    (box / "[red]alert.txt").write_text("o", encoding="utf-8")
+    # "[" + "x] plan.json" puts a stray closing tag "[/x]" in the saved path.
+    saved = tmp_path / "[" / "x] plan.json"
+    assert main(["audit", str(box), "--config", str(config), "--save", str(saved)]) == 0
+    out = capsys.readouterr().out
+    assert "[draft] notes.txt" in out
+    assert "[red]alert.txt" in out
+    assert "[/x] plan.json" in out
+    assert "(sha256)" in out
+    assert "file-organiser apply" in out
+    assert saved.is_file()
+
+
+def test_audit_keeps_preview_when_the_plan_cannot_be_built(tmp_path: Path, monkeypatch):
+    import file_organiser.transaction as transaction
+
+    (tmp_path / "notes.txt").write_text("a", encoding="utf-8")
+
+    def vanished(*_args, **_kwargs):
+        raise transaction.PlanError("source changed while planning")
+
+    monkeypatch.setattr(transaction, "build_plan", vanished)
+    report = audit_folder(tmp_path, {"Documents": [".txt"]}, preview=True)
+    assert [item["rel_dest"] for item in report["preview"]] == ["Documents/notes.txt"]
+    assert report["plan"] is None
+    assert "source changed" in report["plan_error"]
+    assert "Tidy plan not built" in format_audit(report)
 
 
 def test_stale_loose_files_lower_the_score(tmp_path: Path):
@@ -248,6 +369,23 @@ def test_desktop_audit_route_is_read_only(tmp_path: Path):
     assert payload["audit"]["plan"]["count"] == len(payload["audit"]["preview"])
     assert all(item["rel_dest"].startswith("Documents/") for item in payload["audit"]["preview"])
     assert sorted(path.name for path in tmp_path.iterdir()) == before
+
+    # The download is built on request, SHA-256 verified, and never applied.
+    status, raw = request("POST", "/api/audit/plan", session, {"path": str(tmp_path)})
+    assert status == 200
+    planned = json.loads(raw)
+    assert planned["ok"] is True
+    assert planned["plan"]["profile"] == "tidy"
+    assert planned["plan"]["verification"] == "sha256"
+    assert planned["plan"]["count"] == len(payload["audit"]["preview"])
+    prepare_plan(planned["plan"])
+    assert sorted(path.name for path in tmp_path.iterdir()) == before
+
+    status, raw = request("POST", "/api/audit/plan", "", {"path": str(tmp_path)})
+    assert status == 403
+    status, raw = request("POST", "/api/audit/plan", session, {"path": str(outside)})
+    assert status == 400
+    assert "outside" in json.loads(raw)["error"]
 
     status, raw = request(
         "POST",

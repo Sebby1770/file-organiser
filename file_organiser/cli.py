@@ -911,7 +911,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         metavar="PATH",
-        help="Write the tidy preview as a transaction plan. Implies --preview. Does not apply it.",
+        help="Write the tidy preview as a SHA-256 verified transaction plan. Implies --preview. Does not apply it.",
     )
 
     # --- doctor ---
@@ -1090,7 +1090,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "audit":
             import json
 
-            from .audit import audit_folder, format_audit, write_tidy_plan
+            from .audit import (
+                audit_folder,
+                format_audit,
+                without_plan_file,
+                write_tidy_plan,
+            )
 
             folder = args.folder.expanduser().resolve()
             if not folder.is_dir():
@@ -1102,13 +1107,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             report = audit_folder(folder, rules, preview=bool(args.preview or args.save))
             if args.save:
-                saved = args.save.expanduser()
-                write_tidy_plan(folder, rules, saved, report["preview"])
+                from rich.markup import escape
+
+                from .safety import SafetyError
+                from .transaction import PlanError
+
+                saved = args.save.expanduser().resolve()
+                # The report shows exactly the plan that was written, with
+                # the same id and SHA-256 fingerprints as `plan` uses.
+                report["preview"] = without_plan_file(report["preview"], saved)
+                try:
+                    report["plan"] = write_tidy_plan(folder, rules, saved, report["preview"])
+                except (PlanError, SafetyError, OSError) as exc:
+                    console.print(
+                        f"[red]Error:[/red] could not save the tidy plan: {escape(str(exc))}"
+                    )
+                    return 1
+                report.pop("plan_error", None)
                 report["plan_file"] = str(saved)
             if args.json:
                 sys.stdout.write(json.dumps(report, indent=2) + "\n")
             else:
-                console.print(format_audit(report))
+                # Filenames are data, not Rich markup: "[draft] notes.txt"
+                # must print as-is, and "[/x].txt" must not crash the report.
+                console.print(format_audit(report), markup=False)
             return 0
 
         if args.command == "advise":
