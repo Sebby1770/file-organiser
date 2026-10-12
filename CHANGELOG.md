@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.6.0 — loose-file sizes
+
+### Audit totals
+
+- The clutter audit now reports how many bytes are loose in the folder root.
+- Those bytes are split by category, largest first, in the text report and the Clutter tab.
+
+## 4.5.0 — savable tidy plan
+
+### Transaction plan
+
+- `file-organiser audit --save plan.json` writes the tidy preview as a normal transaction plan.
+- The desktop Clutter tab can download that same plan. Applying it still goes through the existing plan command.
+- Saving or downloading the plan does not create folders or move files.
+
 ## 4.4.0 — tidy preview
 
 ### Dry-run tidy

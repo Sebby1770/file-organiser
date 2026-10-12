@@ -443,7 +443,8 @@ document.querySelector('[data-tab="clutter"]').addEventListener("click", async (
   box.innerHTML = `
     <p><strong>${esc(audit.score)}/100 ${esc(audit.grade)}</strong></p>
     <p class="meta">${esc(audit.headline)}</p>
-    <p class="meta">${esc(audit.movable_count)} loose file(s) already match a category. The tidy list is a preview; this tab does not move files.</p>
+    <p class="meta">${esc(audit.loose_bytes_label || "")} loose in this folder. ${esc(audit.movable_count)} already match a category. The tidy list is a preview; this tab does not move files.</p>
+    <ul>${(audit.loose_categories || []).map((row) => `<li>${esc(row.category)} · ${esc(String(row.count))} · ${esc(row.label)}</li>`).join("") || "<li>No loose files</li>"}</ul>
     <p>Loose</p>
     <ul>${loose || "<li>None</li>"}</ul>
     <p>Copy-like names</p>
@@ -453,6 +454,22 @@ document.querySelector('[data-tab="clutter"]').addEventListener("click", async (
     <p>Tidy preview</p>
     <ul>${preview || "<li>None</li>"}</ul>
   `;
+  if (audit.plan && audit.plan.count) {
+    const download = document.createElement("button");
+    download.type = "button";
+    download.className = "btn ghost";
+    download.textContent = "Download tidy plan";
+    download.addEventListener("click", () => {
+      const blob = new Blob([JSON.stringify(audit.plan, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "tidy-plan.json";
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+    box.appendChild(download);
+  }
 });
 
 document.querySelector('[data-tab="dupes"]').addEventListener("click", async () => {

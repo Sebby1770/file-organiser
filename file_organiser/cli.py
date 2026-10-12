@@ -906,6 +906,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Include a dry-run tidy plan for loose files. Nothing is moved.",
     )
+    sp_audit.add_argument(
+        "--save",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write the tidy preview as a transaction plan. Implies --preview. Does not apply it.",
+    )
 
     # --- doctor ---
     sp_doc = subparsers.add_parser(
@@ -1083,7 +1090,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "audit":
             import json
 
-            from .audit import audit_folder, format_audit
+            from .audit import audit_folder, format_audit, write_tidy_plan
 
             folder = args.folder.expanduser().resolve()
             if not folder.is_dir():
@@ -1093,7 +1100,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 args.config.expanduser().resolve() if args.config else None,
                 profile=getattr(args, "profile", None),
             )
-            report = audit_folder(folder, rules, preview=bool(args.preview))
+            report = audit_folder(folder, rules, preview=bool(args.preview or args.save))
+            if args.save:
+                saved = args.save.expanduser()
+                write_tidy_plan(folder, rules, saved, report["preview"])
+                report["plan_file"] = str(saved)
             if args.json:
                 sys.stdout.write(json.dumps(report, indent=2) + "\n")
             else:

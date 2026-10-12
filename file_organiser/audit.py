@@ -14,7 +14,7 @@ from typing import Any
 
 from .disk import CACHE_DIR_NAMES, SKIP_DIR_NAMES
 from .rules import OTHER_CATEGORY, category_for_extension
-from .scanner import INTERNAL_FILENAMES
+from .scanner import INTERNAL_FILENAMES, format_size
 
 MAX_FILES = 20000
 MAX_LISTED = 40
@@ -158,6 +158,34 @@ def tidy_preview(folder: Path, rules: dict[str, list[str]]) -> list[dict[str, An
     return moves
 
 
+def tidy_plan(
+    folder: Path,
+    rules: dict[str, list[str]],
+    moves: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build a transaction plan for a tidy preview. Does not move files."""
+    from .transaction import build_plan
+
+    root = folder.expanduser().resolve()
+    chosen = tidy_preview(root, rules) if moves is None else moves
+    rows = [(Path(item["src"]), Path(item["dest"]), item["category"]) for item in chosen]
+    return build_plan(root, rows, mode="move", on_conflict="rename", profile="tidy")
+
+
+def write_tidy_plan(
+    folder: Path,
+    rules: dict[str, list[str]],
+    path: Path,
+    moves: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Write :func:`tidy_plan` atomically. The folder is left unchanged."""
+    from .transaction import write_plan
+
+    plan = tidy_plan(folder, rules, moves)
+    write_plan(path, plan)
+    return plan
+
+
 def audit_folder(
     folder: Path,
     rules: dict[str, list[str]] | None = None,
@@ -238,6 +266,23 @@ def audit_folder(
         stale_loose=stale_loose,
     )
     movable = [item for item in loose if item["category"] != OTHER_CATEGORY]
+    loose_bytes = sum(item["size"] for item in loose)
+    loose_categories: dict[str, dict[str, int]] = {}
+    for item in loose:
+        bucket = loose_categories.setdefault(item["category"], {"count": 0, "bytes": 0})
+        bucket["count"] += 1
+        bucket["bytes"] += item["size"]
+    loose_category_rows = [
+        {
+            "category": category,
+            "count": info["count"],
+            "bytes": info["bytes"],
+            "label": format_size(info["bytes"]),
+        }
+        for category, info in sorted(
+            loose_categories.items(), key=lambda pair: (-pair[1]["bytes"], pair[0])
+        )
+    ]
     report = {
         "ok": True,
         "root": str(root),
@@ -246,6 +291,9 @@ def audit_folder(
         "score": score,
         "grade": grade_for(score),
         "loose_count": len(loose),
+        "loose_bytes": loose_bytes,
+        "loose_bytes_label": format_size(loose_bytes),
+        "loose_categories": loose_category_rows,
         "movable_count": len(movable),
         "other_count": other_count,
         "empty_count": empty_count,
@@ -255,7 +303,9 @@ def audit_folder(
         "twins": twins,
         "conflicts": conflicts,
     }
-    report["preview"] = tidy_preview(root, rules) if preview else []
+    moves = tidy_preview(root, rules) if preview else []
+    report["preview"] = moves
+    report["plan"] = tidy_plan(root, rules, moves) if preview else None
     report["headline"] = _headline(report)
     return report
 
@@ -267,7 +317,7 @@ def format_audit(report: dict[str, Any]) -> str:
         f"Clutter score: {report['score']}/100 ({report['grade']})",
         report["headline"],
         f"Files seen: {report['files']}{cap}",
-        f"Loose in this folder: {report['loose_count']}",
+        f"Loose in this folder: {report['loose_count']} ({report.get('loose_bytes_label', '0B')})",
         f"Loose files with a category: {report['movable_count']}",
         f"Name-twin groups: {len(report['twins'])}",
         f"Rule conflicts: {len(report['conflicts'])}",
@@ -288,6 +338,8 @@ def format_audit(report: dict[str, Any]) -> str:
     if report.get("preview"):
         lines.append("Tidy preview (not applied):")
         lines.extend(f"  {item['name']} -> {item['rel_dest']}" for item in report["preview"][:12])
+    if report.get("plan"):
+        lines.append(f"Tidy plan rows: {report['plan'].get('count', 0)}")
     lines.append("This audit does not delete or move anything.")
     return "\n".join(lines)
 

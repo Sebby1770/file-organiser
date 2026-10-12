@@ -19,6 +19,7 @@ from file_organiser.audit import (
     format_audit,
     normalize_stem,
     tidy_preview,
+    write_tidy_plan,
 )
 from file_organiser.cli import main
 from file_organiser.rules import DEFAULT_RULES
@@ -113,6 +114,25 @@ def test_tidy_preview_lists_root_files_without_moving(tmp_path: Path):
     assert plain["preview"] == []
 
 
+def test_saved_tidy_plan_round_trips_without_moving(tmp_path: Path):
+    from file_organiser.transaction import prepare_plan, read_plan
+
+    (tmp_path / "notes.txt").write_text("a", encoding="utf-8")
+    rules = {"Documents": [".txt"]}
+    destination = tmp_path / "tidy-plan.json"
+    plan = write_tidy_plan(tmp_path, rules, destination)
+    loaded = read_plan(destination)
+    prepared = prepare_plan(loaded)
+    assert plan["schema"] == "file-organiser/plan"
+    assert plan["profile"] == "tidy"
+    assert prepared.operations[0].category == "Documents"
+    assert (tmp_path / "notes.txt").is_file()
+    assert not (tmp_path / "Documents").exists()
+    assert main(["audit", str(tmp_path), "--save", str(tmp_path / "again.json")]) == 0
+    assert (tmp_path / "again.json").is_file()
+    assert (tmp_path / "notes.txt").is_file()
+
+
 def test_stale_loose_files_lower_the_score(tmp_path: Path):
     old = tmp_path / "old.txt"
     old.write_text("a", encoding="utf-8")
@@ -129,6 +149,21 @@ def test_stale_loose_files_lower_the_score(tmp_path: Path):
         stale_loose=0,
     )
     assert report["score"] == fresh - 2
+
+
+def test_loose_bytes_are_grouped_by_category(tmp_path: Path):
+    (tmp_path / "notes.txt").write_text("abcd", encoding="utf-8")
+    (tmp_path / "other.bin").write_bytes(b"xy")
+    report = audit_folder(tmp_path, {"Documents": [".txt"]})
+    assert report["loose_bytes"] == 6
+    assert report["loose_bytes_label"] == "6B"
+    assert report["loose_categories"][0] == {
+        "category": "Documents",
+        "count": 1,
+        "bytes": 4,
+        "label": "4B",
+    }
+    assert "6B" in format_audit(report)
 
 
 def test_empty_folder_is_tidy(tmp_path: Path):
@@ -209,6 +244,8 @@ def test_desktop_audit_route_is_read_only(tmp_path: Path):
     assert payload["ok"] is True
     assert payload["audit"]["twins"][0]["count"] == 2
     assert payload["audit"]["preview"]
+    assert payload["audit"]["plan"]["schema"] == "file-organiser/plan"
+    assert payload["audit"]["plan"]["count"] == len(payload["audit"]["preview"])
     assert all(item["rel_dest"].startswith("Documents/") for item in payload["audit"]["preview"])
     assert sorted(path.name for path in tmp_path.iterdir()) == before
 
