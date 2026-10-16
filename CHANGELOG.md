@@ -1,5 +1,26 @@
 # Changelog
 
+## 5.0.0
+
+### Safety
+
+- Every apply writes a journal before it changes anything. If the process is killed or crashes, the next `apply`, `organize --apply` or `undo` in that folder recovers it into the undo history as an *interrupted* transaction, built from what is on disk, and an apply that finds one stops so it can be reviewed. This covers a process that stops unexpectedly, not power loss.
+- Undo lists every conflict before changing anything, instead of stopping at the first. An undo that was interrupted can be run again; files already put back are recognised.
+- Undo and rollback remove only the folders that transaction created, and only while they are empty. 4.x undo removed every empty folder under the target, which broke a `git init` repository and deleted the user's own empty folders. Undoing a 4.x history entry, which has no folder record, leaves its category folders in place and says how to review them.
+- Moves never overwrite a destination, even one that appears after the checks. They use an atomic no-replace rename where the OS has one, then a hard link through a private quarantine folder, then a verified exclusive copy.
+- The per-folder lock is an OS advisory lock. A crashed holder releases it at once, so there is no 30-second stale-lock wait, and a symlinked lock file is refused.
+- Planned destinations are reserved case- and Unicode-insensitively, so `Report.pdf` and `report.pdf`, or NFC and NFD spellings of `café.pdf`, get distinct names instead of rolling back on macOS. Scans are sorted, so `(n)` numbering matches between preview and apply, and an existing counter continues: `notes (1).txt` is followed by `notes (2).txt`, not `notes (1) (1).txt`.
+- An unreadable or malformed undo history fails closed. It is never reset or overwritten, and apply, undo and rename refuse with a pointer to `doctor`.
+- Overwrite backups that age out of the history go to the OS Trash. If the Trash refuses them, the history entry is kept.
+- `clean --apply` moves junk to the Trash and never deletes. It skips marker files (`__init__.py`, `py.typed`, `.gitkeep`, `.keep`, `.nojekyll`, `.gitignore`, `.npmignore`, `.localized`, `Icon\r`, `*.lock`, `LOCK`) and anything inside a project folder or app bundle/library, re-checks each file just before moving it, refuses the home folder or a drive root without `--i-mean-it`, and exits 1 if any item could not be trashed.
+- `duplicates --delete-dupes` always uses the Trash. 4.x deleted permanently by default and fell back to permanent deletion when the Trash was missing. Each extra and its keeper are re-hashed right before the move; a changed file is skipped. If the Trash is unavailable or refuses a file, nothing more is moved and the command exits 1. `--trash` is kept as a no-op. Empty files are no longer reported as duplicates of each other, so two `__init__.py` files are never trashed as copies.
+- `doctor` adds journal, lock and history rows, and exits 1 for an unreadable history or a pending interrupted transaction.
+
+### Fixes
+
+- `organize --interactive` crashed with a TypeError before asking anything.
+- The duplicates progress line read "Deleteing".
+
 ## 4.6.0 — loose-file sizes
 
 ### Audit totals

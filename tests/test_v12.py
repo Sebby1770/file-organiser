@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from rich.console import Console
 
 from file_organiser.duplicates import (
@@ -209,13 +210,15 @@ def test_symlink_mode(tmp_path: Path):
     assert link.read_bytes() == b"jpg-data"
 
 
-def test_trash_flag_falls_back_without_send2trash(tmp_path: Path, capsys):
+def test_trash_flag_without_send2trash_deletes_nothing(tmp_path: Path, capsys):
+    # 4.x fell back to permanent deletion here. 5.0 refuses instead.
     from file_organiser.duplicates import find_and_report_duplicates
 
     (tmp_path / "a.txt").write_text("dup", encoding="utf-8")
     (tmp_path / "b.txt").write_text("dup", encoding="utf-8")
 
     console = Console(force_terminal=False)
+    errors: list = []
 
     with mock.patch(
         "file_organiser.duplicates.send2trash_available", return_value=False
@@ -229,21 +232,43 @@ def test_trash_flag_falls_back_without_send2trash(tmp_path: Path, capsys):
             dry_run=False,
             use_trash=True,
             use_cache=False,
+            errors_out=errors,
         )
 
     out = capsys.readouterr().out
-    assert "send2trash" in out.lower() or "warning" in out.lower()
-    # One of the two should be permanently deleted
-    remaining = list(tmp_path.glob("*.txt"))
-    assert len(remaining) == 1
+    assert "trash is unavailable" in out.lower()
+    assert "nothing was deleted" in out.lower()
+    assert errors
+    # Both copies are still there.
+    remaining = sorted(path.name for path in tmp_path.glob("*.txt"))
+    assert remaining == ["a.txt", "b.txt"]
 
 
-def test_delete_path_without_trash(tmp_path: Path):
+def test_delete_path_without_trash(tmp_path: Path, monkeypatch, fake_trash):
+    # delete_path trashes or raises; it never unlinks, even with use_trash=False.
+    import os
+
     f = tmp_path / "gone.txt"
     f.write_text("x", encoding="utf-8")
+
+    def no_unlink(*_args, **_kwargs):
+        raise AssertionError("delete_path must never unlink")
+
+    monkeypatch.setattr(os, "unlink", no_unlink)
+    monkeypatch.setattr(Path, "unlink", no_unlink)
     action = delete_path(f, use_trash=False)
-    assert action == "deleted"
+    assert action == "trashed"
+    assert fake_trash.calls == [str(f)]
     assert not f.exists()
+
+    kept = tmp_path / "kept.txt"
+    kept.write_text("y", encoding="utf-8")
+    fake_trash.fail = True
+    from file_organiser.trash import TrashUnavailableError
+
+    with pytest.raises(TrashUnavailableError, match="nothing was deleted"):
+        delete_path(kept, use_trash=False)
+    assert kept.read_text(encoding="utf-8") == "y"
 
 
 def test_cli_find_extensions_preview_json(tmp_path: Path, capsys):

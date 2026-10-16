@@ -58,7 +58,7 @@ Do **not** run `pip install file-organizer`: that US-spelled PyPI name belongs t
 - Protected-path locks enforced by the local server.
 - Per-launch API token, loopback Host enforcement, exact-Origin checks, restrictive browser headers, and JSON-only mutations.
 - Duplicate hashing with an explicit keeper and immediate pre-action revalidation.
-- Content-fingerprinted desktop organisation: preview and apply are bound to the exact same single-use plan, with all-or-nothing rollback and guarded in-app undo.
+- Content-fingerprinted desktop organisation: preview and apply are bound to the exact same single-use plan, with rollback on failure, recovery of an interrupted run, and guarded in-app undo.
 - Read-only clutter audit: loose files and their sizes, copy-like names, stale loose files, and category rules that claim the same extension. `audit --preview` and the desktop Clutter tab add a dry-run tidy list, and `--save` writes that list as a transaction plan. Nothing is moved until that plan is applied separately.
 - Explicit local JSON and CSV scan-report export.
 - Native folder picker, reveal, path copy, stop, and keyboard shortcuts.
@@ -89,6 +89,8 @@ python3 -m file_organiser doctor
 
 Dry-run is the default for destructive CLI workflows. CLI flags can expose actions beyond the guarded desktop interface; read `--help` before applying them.
 
+The CLI never deletes a file permanently. `clean --apply` and `duplicates --delete-dupes` move items to the operating-system Trash, one at a time. If the Trash is unavailable or refuses an item, that item stays where it is, the problem is listed, and the command exits with status 1. `clean` never treats marker files such as `__init__.py`, `.gitkeep` or `*.lock` as junk, never reaches inside a project folder (one with `.git`, `pyproject.toml`, `package.json` and similar) or an app bundle or library (`.app`, `.photoslibrary` and similar), and refuses your home folder or a drive root unless you pass `--i-mean-it`. `duplicates` hashes each extra copy, and the copy it keeps, again just before moving anything, and skips a file that changed.
+
 ## Safe transaction workflow
 
 Organising is now a validated transaction. A normal `organize` command is a
@@ -104,8 +106,9 @@ file-organiser undo ~/Downloads
 
 For a reviewable, repeatable workflow, create a plan first. Plans use SHA-256
 fingerprints by default, are written atomically, and are checked again while a
-per-folder lock is held. Any failure rolls back moves already made in that
-batch; overwritten destinations are kept as private backups until undo:
+per-folder lock is held. Overwritten destinations are kept as private backups
+until undo; once a transaction ages out of the undo history (the last 10 are
+kept), its backups go to the OS Trash rather than being deleted:
 
 ```bash
 file-organiser plan ~/Downloads --profile downloads -o /tmp/downloads-plan.json
@@ -117,6 +120,30 @@ file-organiser apply /tmp/downloads-plan.json --apply  # commit
 SHA-256 fingerprints, and the desktop Clutter tab can download the same plan.
 A plan saved inside the audited folder is never one of its own moves. Check and
 apply it with the same `apply` commands.
+
+What happens if something goes wrong:
+
+- **An error during apply** (a file changed, a disk error) rolls back the moves
+  already made in that batch, in the same process.
+- **A killed or crashed run** is recorded as it goes in a journal under
+  `.file-organiser/journal/`. The next `apply`, `organize --apply` or `undo` in
+  that folder recovers it into the undo history as an *interrupted* transaction
+  that shows which files had moved. An apply that finds one stops there, so you
+  can review it first, and `undo` puts those files back. This covers a process
+  that stops unexpectedly. It is not a promise of durability across a power cut.
+- **Moves never overwrite.** A file that appears at a destination after the
+  checks is left alone and the batch rolls back.
+- **Undo lists every conflict** (an edited file, an occupied original path)
+  before changing anything, and can be run again if it was interrupted.
+- **Undo removes only folders the transaction created**, and only when they are
+  empty. Your own empty folders, and folders such as `.git/refs`, are left
+  alone. History written by 4.x does not record which folders it created, so
+  undoing one of those leaves the category folders in place; review them with
+  `file-organiser prune PATH --dry-run`.
+- **An unreadable undo history stops organise and undo.** They refuse and leave
+  the file untouched; `file-organiser doctor PATH` explains the fix.
+- **A crashed process never leaves the folder locked.** The per-folder lock is
+  an operating-system lock, released the moment the process holding it exits.
 
 Use `--fast-fingerprint` with `plan` only when scan speed matters more than
 content-level drift detection; it records size and modification time instead.

@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Sequence, Set
 
 from .history import HISTORY_FILENAME
 from .rules import category_for_path
+from .safety import reservation_key
 
 # Internal metadata files that must never be organized / hashed as user content.
 HASH_CACHE_FILENAME = ".organizer_hash_cache.json"
@@ -163,6 +164,8 @@ def iter_files(
       living under known category directories (to avoid re-organizing).
     - *max_depth*: when recursive, limit how deep to walk (0 = only top level,
       same as non-recursive; ``None`` = unlimited).
+    - Results are sorted by case-folded relative path, so collision numbering
+      such as ``name (1)`` comes out the same in a preview and in the apply.
     """
     exclude = list(exclude or [])
     include = list(include or [])
@@ -216,7 +219,7 @@ def iter_files(
                 continue
             if entry.is_file():
                 consider(entry)
-        return results
+        return _sorted_for_planning(results, folder)
 
     # Recursive walk without following symlinks
     for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
@@ -252,7 +255,18 @@ def iter_files(
         for name in filenames:
             consider(current / name)
 
-    return results
+    return _sorted_for_planning(results, folder)
+
+
+def _sorted_for_planning(paths: List[Path], folder: Path) -> List[Path]:
+    def key(path: Path) -> tuple:
+        try:
+            rel = path.relative_to(folder).as_posix()
+        except ValueError:
+            rel = path.as_posix()
+        return (reservation_key(rel), rel)
+
+    return sorted(paths, key=key)
 
 
 def scan_folder(

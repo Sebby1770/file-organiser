@@ -1,19 +1,25 @@
-"""Versioned plans and all-or-nothing filesystem transactions.
+"""Versioned plans and crash-safe filesystem transactions.
 
 All organizer mutations flow through this module. A plan records source and
 destination fingerprints; apply validates the complete batch before touching
-anything, validates again while holding a per-folder lock, and rolls the batch
-back if any operation or history write fails. Overwritten destinations are
-retained in a private backup area until the transaction is undone or ages out
-of the history stack.
+anything, validates again while holding a per-folder OS lock, journals every
+step before it happens (see :mod:`file_organiser.journal`), and moves files
+without ever replacing an existing destination (see
+:mod:`file_organiser.fsops`). An in-process failure rolls the batch back. A
+killed or crashed run is recovered from its journal by the next apply or undo
+in that folder and can then be undone. Undo lists every conflict up front,
+resumes after an interruption, and removes only the folders a transaction
+created. Overwritten destinations are retained in a private backup area until
+the transaction is undone or ages out of the history stack, and then go to
+the OS Trash.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
-import shutil
 import stat
 import tempfile
 import time
@@ -23,18 +29,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .history import HistoryManager
+from . import fsops
+from .history import HistoryError, HistoryManager
 from .safety import (
     SafetyError,
     dangerous_target,
     ensure_no_symlink_components,
     is_within,
+    reservation_key,
     resolved_root,
     validate_category_name,
     validate_destination_path,
     validate_internal_path,
     validate_source_path,
 )
+
+try:  # POSIX advisory locks
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:  # Windows byte-range locks
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 PLAN_SCHEMA = "file-organiser/plan"
 PLAN_VERSION = 2
@@ -80,6 +97,12 @@ class TransactionResult:
     dry_run: bool = False
     rolled_back: bool = False
     errors: List[str] = field(default_factory=list)
+    # Every undo conflict, as "<relative path>: <reason>".
+    conflicts: List[str] = field(default_factory=list)
+    # Undo rows that needed no action (already back, or never moved).
+    skipped: int = 0
+    # Id of an interrupted transaction recovered from its journal.
+    recovered: str = ""
 
     @property
     def ok(self) -> bool:
@@ -156,7 +179,8 @@ def build_plan(
 
     files: List[Dict[str, Any]] = []
     seen_sources: set[Path] = set()
-    seen_destinations: set[Path] = set()
+    source_keys: set[str] = set()
+    seen_destinations: set[str] = set()
     by_category: Dict[str, int] = {}
     total_bytes = 0
     for source, destination, raw_category in rows:
@@ -169,10 +193,13 @@ def build_plan(
             raise PlanError(f"source and destination are identical: {source_safe}")
         if source_safe in seen_sources:
             raise PlanError(f"source appears more than once: {source_safe}")
-        if destination_safe in seen_destinations:
+        # Case- and Unicode-insensitive volumes would merge these names.
+        destination_key = reservation_key(destination_safe)
+        if destination_key in seen_destinations:
             raise PlanError(f"destination appears more than once: {destination_safe}")
         seen_sources.add(source_safe)
-        seen_destinations.add(destination_safe)
+        source_keys.add(reservation_key(source_safe))
+        seen_destinations.add(destination_key)
 
         source_fingerprint = file_state(source_safe, content_hash=content_hash)
         destination_fingerprint: Optional[Dict[str, Any]] = None
@@ -197,11 +224,11 @@ def build_plan(
             }
         )
 
-    overlap = seen_sources & seen_destinations
+    overlap = source_keys & seen_destinations
     if overlap:
         raise PlanError(
             "a path cannot be both a source and destination in one plan: "
-            f"{sorted(str(path) for path in overlap)[0]}"
+            f"{sorted(overlap)[0]}"
         )
 
     plan_id = uuid.uuid4().hex
@@ -301,7 +328,8 @@ def prepare_plan(data: Dict[str, Any]) -> PreparedPlan:
 
     operations: List[PreparedOperation] = []
     seen_sources: set[Path] = set()
-    seen_destinations: set[Path] = set()
+    source_keys: set[str] = set()
+    seen_destinations: set[str] = set()
     for index, row in enumerate(raw_files, 1):
         if not isinstance(row, dict):
             raise PlanError(f"plan row {index} must be an object")
@@ -321,10 +349,12 @@ def prepare_plan(data: Dict[str, Any]) -> PreparedPlan:
             raise PlanError(f"plan row {index} has the same source and destination")
         if source in seen_sources:
             raise PlanError(f"duplicate source in plan: {source}")
-        if destination in seen_destinations:
+        destination_key = reservation_key(destination)
+        if destination_key in seen_destinations:
             raise PlanError(f"duplicate destination in plan: {destination}")
         seen_sources.add(source)
-        seen_destinations.add(destination)
+        source_keys.add(reservation_key(source))
+        seen_destinations.add(destination_key)
 
         expected_source = row.get("source_state")
         if not legacy and not isinstance(expected_source, dict):
@@ -369,11 +399,11 @@ def prepare_plan(data: Dict[str, Any]) -> PreparedPlan:
             )
         )
 
-    overlap = seen_sources & seen_destinations
+    overlap = source_keys & seen_destinations
     if overlap:
         raise PlanError(
             "plan chains are not allowed; a source is also a destination: "
-            f"{sorted(str(path) for path in overlap)[0]}"
+            f"{sorted(overlap)[0]}"
         )
     return PreparedPlan(
         root=root,
@@ -385,117 +415,165 @@ def prepare_plan(data: Dict[str, Any]) -> PreparedPlan:
     )
 
 
-def _pid_is_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
+# ---------------------------------------------------------------------------
+# Folder lock
+# ---------------------------------------------------------------------------
+
+# Windows byte-range locks are mandatory, so lock a byte far past the
+# diagnostics text; other processes can still read who holds the lock.
+_WINDOWS_LOCK_OFFSET = 1 << 20
+
+
+def _try_os_lock(descriptor: int) -> bool:
+    if fcntl is not None:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                return False
+            raise
         return True
+    if msvcrt is not None:  # pragma: no cover - Windows
+        os.lseek(descriptor, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
+        try:
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+    raise OSError(errno.ENOTSUP, "no advisory file lock is available")
+
+
+def _os_unlock(descriptor: int) -> None:
+    try:
+        if fcntl is not None:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        elif msvcrt is not None:  # pragma: no cover - Windows
+            os.lseek(descriptor, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
     except OSError:
-        return False
-    return True
+        pass
 
 
 class FolderLock:
-    """Simple cross-platform, crash-recoverable per-folder mutation lock."""
+    """Per-folder mutation lock held with an OS advisory lock.
+
+    The lock lives as long as the process holds the open file, so a killed or
+    crashed holder releases it immediately: a lock file nobody holds is free.
+    The pid/created_at JSON inside is diagnostics only.
+    """
 
     def __init__(self, root: Path) -> None:
         self.root = resolved_root(root)
         self.path = self.root / LOCK_FILENAME
-        self._owned = False
+        self._descriptor: Optional[int] = None
+
+    def _open(self) -> int:
+        try:
+            if stat.S_ISLNK(os.lstat(self.path).st_mode):
+                raise SafetyError(f"refusing a symlinked lock file: {self.path}")
+        except FileNotFoundError:
+            pass
+        flags = (
+            os.O_RDWR
+            | os.O_CREAT
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        try:
+            return os.open(self.path, flags, 0o600)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise SafetyError(f"refusing a symlinked lock file: {self.path}") from exc
+            raise
+
+    def _is_current(self, descriptor: int) -> bool:
+        """True when the locked file is still the one at the lock path."""
+        try:
+            return os.path.samestat(os.fstat(descriptor), os.lstat(self.path))
+        except OSError:
+            return False
 
     def __enter__(self) -> "FolderLock":
-        payload = json.dumps({"pid": os.getpid(), "created_at": time.time()})
-        for attempt in range(2):
+        for _attempt in range(2):
+            descriptor = self._open()
             try:
-                descriptor = os.open(
-                    self.path,
-                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                    0o600,
-                )
-                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                self._owned = True
-                return self
-            except FileExistsError:
-                try:
-                    existing = json.loads(self.path.read_text(encoding="utf-8"))
-                    pid = int(existing.get("pid", 0))
-                    created = float(existing.get("created_at", 0))
-                except (OSError, ValueError, TypeError, json.JSONDecodeError):
-                    # A partially written lock is not automatically stale:
-                    # use its mtime so another process cannot delete a live
-                    # transaction merely because it observed a short read.
-                    pid = 0
-                    try:
-                        created = self.path.stat().st_mtime
-                    except OSError:
-                        created = time.time()
-                stale = not _pid_is_alive(pid) and (time.time() - created) > 30
-                if attempt == 0 and stale:
-                    try:
-                        self.path.unlink()
-                    except OSError:
-                        pass
-                    continue
-                raise FolderBusyError(
-                    f"another file-organiser transaction is active in {self.root}"
-                )
+                if not _try_os_lock(descriptor):
+                    raise FolderBusyError(
+                        f"another file-organiser transaction is active in {self.root}"
+                    )
+                if self._is_current(descriptor):
+                    self._descriptor = descriptor
+                    self._write_diagnostics(descriptor)
+                    return self
+                # The holder we waited on removed or replaced the file while
+                # releasing it. Lock the file that is there now instead.
+                _os_unlock(descriptor)
+            except BaseException:
+                if self._descriptor != descriptor:
+                    os.close(descriptor)
+                raise
+            os.close(descriptor)
         raise FolderBusyError(f"cannot acquire transaction lock in {self.root}")
 
+    def _write_diagnostics(self, descriptor: int) -> None:
+        payload = json.dumps({"pid": os.getpid(), "created_at": time.time()})
+        try:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, payload.encode("utf-8"))
+        except OSError:
+            pass  # diagnostics only; the OS lock is what excludes others
+
     def __exit__(self, *_args: object) -> None:
-        if self._owned:
-            try:
-                self.path.unlink()
-            except OSError:
-                pass
-            self._owned = False
-
-
-def _copy_exclusive(source: Path, destination: Path) -> None:
-    """Copy to a newly-created destination without silently overwriting."""
-    descriptor = os.open(
-        destination,
-        os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-        stat.S_IMODE(source.stat().st_mode),
-    )
-    try:
-        with source.open("rb") as src, os.fdopen(descriptor, "wb") as dst:
-            shutil.copyfileobj(src, dst, length=1024 * 1024)
-        shutil.copystat(source, destination, follow_symlinks=False)
-    except BaseException:
-        try:
+        descriptor = self._descriptor
+        if descriptor is None:
+            return
+        self._descriptor = None
+        if os.name != "nt":
+            # Unlink before unlocking: a waiter that already opened this file
+            # sees that the path no longer names it and retries.
+            if self._is_current(descriptor):
+                try:
+                    os.unlink(self.path)
+                except OSError:
+                    pass
+            _os_unlock(descriptor)
             os.close(descriptor)
-        except OSError:
-            pass
+            return
+        _os_unlock(descriptor)  # pragma: no cover - Windows
+        os.close(descriptor)
         try:
-            destination.unlink()
+            os.unlink(self.path)
         except OSError:
-            pass
-        raise
+            pass  # another process has it open; it is free once unlocked
 
 
-def _remove_empty_parents(path: Path, stop: Path) -> None:
-    current = path
-    while current != stop and is_within(current, stop, resolve=False):
-        try:
-            current.rmdir()
-        except OSError:
-            break
-        current = current.parent
+# ---------------------------------------------------------------------------
+# Apply
+# ---------------------------------------------------------------------------
+
+
+def _internal_root(root: Path) -> Path:
+    return root / INTERNAL_DIRNAME
+
+
+def _tidy_internal(root: Path, *paths: Optional[Path]) -> None:
+    """Remove empty private folders left by a transaction (never user dirs)."""
+    for path in paths:
+        if path is not None:
+            fsops.remove_empty_internal_dirs(path, root)
 
 
 def _rollback_apply(
     mode: str,
     runtime: List[Dict[str, Any]],
     root: Path,
+    created_dirs: Sequence[str] = (),
+    quarantine: Optional[Path] = None,
 ) -> List[str]:
     errors: List[str] = []
+    holding = quarantine or (_internal_root(root) / "quarantine" / "rollback")
     for item in reversed(runtime):
         source: Path = item["source"]
         destination: Path = item["destination"]
@@ -503,18 +581,44 @@ def _rollback_apply(
         try:
             if item.get("applied"):
                 if mode == "move":
-                    if destination.exists() and not source.exists():
+                    if os.path.lexists(destination) and not os.path.lexists(source):
                         source.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(destination), str(source))
-                elif destination.exists() or destination.is_symlink():
-                    destination.unlink()
-            if backup is not None and (backup.exists() or backup.is_symlink()):
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(backup, destination)
-        except (OSError, shutil.Error) as exc:
+                        fsops.move_no_overwrite(
+                            destination, source, quarantine_dir=holding
+                        )
+                elif os.path.lexists(destination):
+                    os.unlink(destination)  # the copy or link this run created
+            if backup is not None and os.path.lexists(backup):
+                fsops.move_no_overwrite(backup, destination, quarantine_dir=holding)
+        except OSError as exc:
             errors.append(f"rollback failed for {destination}: {exc}")
-    _remove_empty_parents(root / INTERNAL_DIRNAME / "backups", root)
+    fsops.remove_recorded_dirs(root, created_dirs)
     return errors
+
+
+def _recovered_message(root: Path, snapshot: Dict[str, Any], *, pending: bool = False) -> str:
+    moved = len(snapshot.get("moves") or [])
+    short = str(snapshot.get("id") or "")[:8]
+    lead = "Interrupted transaction" if pending else "Recovered interrupted transaction"
+    return (
+        f"{lead} {short}: {moved} file(s) had moved. Review it with "
+        f"`file-organiser history {root}` or undo it, then run this again."
+    )
+
+
+def _pending_review(root: Path) -> Optional[str]:
+    """Why an apply would refuse right now, without changing anything."""
+    from . import journal
+
+    history = HistoryManager(root)
+    try:
+        history.check_readable()
+        snapshot = journal.recover(root, history, dry_run=True)
+    except (HistoryError, journal.JournalError) as exc:
+        return str(exc)
+    if snapshot:
+        return _recovered_message(root, snapshot, pending=True)
+    return None
 
 
 def execute_plan(
@@ -522,8 +626,11 @@ def execute_plan(
     *,
     dry_run: bool = True,
     force: bool = False,
+    origin: str = "apply",
 ) -> TransactionResult:
-    """Validate and execute a plan atomically, recording a reversible journal."""
+    """Validate and execute a plan, journalled so it is recoverable."""
+    from . import journal
+
     try:
         prepared = prepare_plan(data)
     except (PlanError, SafetyError, OSError, ValueError) as exc:
@@ -544,12 +651,14 @@ def execute_plan(
             errors=[f"{danger}; pass the explicit override to continue"],
         )
     if dry_run:
+        refusal = _pending_review(prepared.root)
         return TransactionResult(
             transaction_id=prepared.plan_id,
             mode=prepared.mode,
             planned=len(prepared.operations),
-            completed=len(prepared.operations),
+            completed=0 if refusal else len(prepared.operations),
             dry_run=True,
+            errors=[refusal] if refusal else [],
         )
     if not prepared.operations:
         # A valid empty plan is a successful no-op. Do not create an undo
@@ -568,33 +677,77 @@ def execute_plan(
         mode=prepared.mode,
         planned=len(prepared.operations),
     )
-    runtime: List[Dict[str, Any]] = []
+    root = prepared.root
     try:
-        with FolderLock(prepared.root):
+        backup_dir = validate_internal_path(
+            root, _internal_root(root) / "backups" / transaction_id
+        )
+        quarantine = journal.quarantine_dir(root, transaction_id)
+    except SafetyError as exc:
+        result.errors.append(str(exc))
+        return result
+    runtime: List[Dict[str, Any]] = []
+    created_dirs: List[str] = []
+    writer: Optional[Any] = None
+    try:
+        with FolderLock(root):
+            history = HistoryManager(root)
+            history.check_readable()
+            recovered = journal.recover(root, history)
+            if recovered:
+                # Something already changed in this folder without a record.
+                # Make it reviewable and change nothing else.
+                result.recovered = str(recovered.get("id") or "")
+                result.errors.append(_recovered_message(root, recovered))
+                return result
             # Close the scan/apply race as far as practical: validate every
             # fingerprint and symlink component again while holding the lock.
             prepared = prepare_plan(data)
-            backup_dir = validate_internal_path(
-                prepared.root,
-                prepared.root / INTERNAL_DIRNAME / "backups" / transaction_id,
+            backups = {
+                index: backup_dir / f"{index:06d}-{operation.destination.name}"
+                for index, operation in enumerate(prepared.operations)
+                if operation.destination_state is not None
+            }
+            writer = journal.JournalWriter(root, transaction_id)
+            writer.begin(
+                plan_id=prepared.plan_id,
+                mode=prepared.mode,
+                on_conflict=prepared.on_conflict,
+                origin=origin,
+                operations=[
+                    {
+                        "index": index,
+                        "source": str(operation.source),
+                        "destination": str(operation.destination),
+                        "category": operation.category,
+                        "source_state": operation.source_state,
+                        "destination_state": operation.destination_state,
+                        "backup": str(backups[index]) if index in backups else None,
+                    }
+                    for index, operation in enumerate(prepared.operations)
+                ],
             )
             history_operations: List[Dict[str, Any]] = []
+            total_bytes = 0
             for index, operation in enumerate(prepared.operations):
                 # Revalidate immediately before each mutation too. This catches
                 # external path swaps that occur after the locked preflight.
-                source = validate_source_path(prepared.root, operation.source)
+                source = validate_source_path(root, operation.source)
                 destination = validate_destination_path(
-                    prepared.root, operation.destination, allow_existing=True
+                    root, operation.destination, allow_existing=True
                 )
                 if not _state_matches(source, operation.source_state):
                     raise PlanError(f"source changed during apply: {source}")
                 if not _state_matches(destination, operation.destination_state):
                     raise PlanError(f"destination changed during apply: {destination}")
 
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                validate_destination_path(
-                    prepared.root, destination, allow_existing=True
+                op_dirs = fsops.make_dirs_recorded(
+                    root,
+                    destination.parent,
+                    before_create=lambda rel, i=index: writer.dir(i, rel),
+                    created=created_dirs,
                 )
+                validate_destination_path(root, destination, allow_existing=True)
                 item: Dict[str, Any] = {
                     "source": source,
                     "destination": destination,
@@ -607,19 +760,24 @@ def execute_plan(
                     if prepared.on_conflict != "overwrite":
                         raise PlanError(f"refusing to overwrite {destination}")
                     backup_dir.mkdir(parents=True, exist_ok=True)
-                    backup = validate_internal_path(
-                        prepared.root,
-                        backup_dir / f"{index:06d}-{destination.name}",
-                    )
-                    if backup.exists() or backup.is_symlink():
+                    backup = validate_internal_path(root, backups[index])
+                    if os.path.lexists(backup):
                         raise PlanError(f"transaction backup already exists: {backup}")
+                    writer.backup(index)
                     os.replace(destination, backup)
                     item["backup"] = backup
 
                 if prepared.mode == "move":
-                    shutil.move(str(source), str(destination))
+                    fsops.move_no_overwrite(
+                        source,
+                        destination,
+                        quarantine_dir=quarantine,
+                        expected_state=operation.source_state,
+                        before_copy=lambda i=index: writer.copy(i),
+                    )
                 elif prepared.mode == "copy":
-                    _copy_exclusive(source, destination)
+                    writer.copy(index)
+                    fsops.copy_exclusive(source, destination)
                 else:
                     os.symlink(str(source), str(destination))
                 item["applied"] = True
@@ -631,6 +789,8 @@ def execute_plan(
                     destination,
                     content_hash="sha256" in operation.source_state,
                 )
+                writer.done(index, resulting_state)
+                total_bytes += int(operation.source_state.get("size") or 0)
                 history_operations.append(
                     {
                         "source": str(source),
@@ -640,6 +800,7 @@ def execute_plan(
                         "result_state": resulting_state,
                         "backup": str(backup) if backup is not None else None,
                         "backup_state": operation.destination_state,
+                        "created_dirs": op_dirs,
                     }
                 )
                 result.completed += 1
@@ -648,7 +809,7 @@ def execute_plan(
                 (Path(row["destination"]), Path(row["source"]))
                 for row in history_operations
             ]
-            HistoryManager(prepared.root).save(
+            history.save(
                 moves,
                 mode=prepared.mode,
                 transaction_id=transaction_id,
@@ -657,19 +818,47 @@ def execute_plan(
                     "plan_id": prepared.plan_id,
                     "count": result.completed,
                     "on_conflict": prepared.on_conflict,
+                    "origin": origin,
+                    "total_bytes": total_bytes,
                 },
+                status="applied",
             )
-            if not any(item.get("backup") for item in runtime):
-                _remove_empty_parents(backup_dir, prepared.root)
+            writer.commit()
+            writer = None
+            _tidy_internal(root, backup_dir, quarantine)
     except BaseException as exc:
-        rollback_errors = _rollback_apply(prepared.mode, runtime, prepared.root)
+        rollback_errors = _rollback_apply(
+            prepared.mode, runtime, root, created_dirs, quarantine
+        )
         result.errors.append(str(exc))
         result.errors.extend(rollback_errors)
         result.rolled_back = bool(runtime)
         result.completed = 0
+        if writer is not None:
+            if rollback_errors:
+                # Keep the journal: the next run recovers what is left into
+                # an undoable history entry.
+                writer.close()
+            else:
+                writer.discard()
+        _tidy_internal(root, backup_dir, quarantine)
+        try:
+            _tidy_internal(root, journal.journal_dir(root))
+        except SafetyError:
+            pass
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
+    else:
+        try:
+            _tidy_internal(root, journal.journal_dir(root))
+        except SafetyError:
+            pass
     return result
+
+
+# ---------------------------------------------------------------------------
+# Undo
+# ---------------------------------------------------------------------------
 
 
 def _history_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -690,85 +879,263 @@ def _history_rows(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
-def _validate_undo(
-    root: Path,
-    snapshot: Dict[str, Any],
-) -> List[Dict[str, Any]]:
+def snapshot_tracks_dirs(snapshot: Dict[str, Any]) -> bool:
+    """True when every row records the folders its transaction created (5.0+)."""
+    operations = snapshot.get("operations")
+    return isinstance(operations, list) and all(
+        isinstance(row, dict) and "created_dirs" in row for row in operations
+    )
+
+
+UNDO_ACTIONS = (
+    "restore",
+    "already_restored",
+    "restore_backup",
+    "remove_copy",
+    "already_removed",
+    "never_moved",
+)
+_UNDO_SKIPS = {"already_restored", "already_removed", "never_moved"}
+
+
+@dataclass
+class UndoRow:
+    action: str
+    current: Path
+    original: Path
+    result_state: Optional[Dict[str, Any]] = None
+    backup: Optional[Path] = None
+    backup_state: Optional[Dict[str, Any]] = None
+    # The organized name is a second hard link to the restored original.
+    drop_link: bool = False
+
+
+@dataclass
+class UndoPlan:
+    rows: List[UndoRow]
+    conflicts: List[str]
+    created_dirs: List[str] = field(default_factory=list)
+
+    @property
+    def to_change(self) -> int:
+        return sum(
+            1
+            for row in self.rows
+            if row.action not in _UNDO_SKIPS or (row.backup is not None and os.path.lexists(row.backup))
+        )
+
+    @property
+    def skipped(self) -> int:
+        return sum(
+            1
+            for row in self.rows
+            if row.action in _UNDO_SKIPS and not (row.backup is not None and os.path.lexists(row.backup))
+        )
+
+
+def _label(root: Path, path: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _same_inode(first: Path, second: Path) -> bool:
+    try:
+        a = os.lstat(first)
+        b = os.lstat(second)
+    except OSError:
+        return False
+    return stat.S_ISREG(a.st_mode) and os.path.samestat(a, b)
+
+
+def _is_regular(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def plan_undo(root: Path, snapshot: Dict[str, Any]) -> UndoPlan:
+    """Work out how to reverse *snapshot* and collect every conflict.
+
+    Each row is classified from what is on disk now, so an undo that was
+    interrupted part-way can simply run again: rows already put back are
+    recognised instead of being reported as conflicts.
+    """
     root = resolved_root(root)
     mode = str(snapshot.get("mode", "move"))
+    conflicts: List[str] = []
+    rows: List[UndoRow] = []
+    created: List[str] = []
     if mode not in VALID_MODES | {"rename"}:
-        raise PlanError(f"unsupported history mode: {mode}")
-    rows = _history_rows(snapshot)
-    if not rows:
-        raise PlanError("history snapshot has no operations")
-    prepared: List[Dict[str, Any]] = []
-    seen_current: set[Path] = set()
-    seen_original: set[Path] = set()
-    for index, row in enumerate(rows, 1):
-        current = _plan_path(row.get("destination"), root, "destination")
-        original = _plan_path(row.get("source"), root, "source")
-        # Current is a symlink only for symlink-mode history. Validate its
-        # parents manually, then fingerprint the leaf without following it.
-        if not is_within(current, root, resolve=False):
-            raise PlanError(f"undo path is outside selected folder: {current}")
-        ensure_no_symlink_components(root, current, include_leaf=False)
-        if mode == "symlink":
+        return UndoPlan([], [f"{mode}: unsupported history mode"])
+    raw_rows = _history_rows(snapshot)
+    if not raw_rows:
+        return UndoPlan([], ["history snapshot has no operations"])
+    seen_current: set[str] = set()
+    seen_original: set[str] = set()
+    for row in raw_rows:
+        dirs = row.get("created_dirs")
+        if isinstance(dirs, list):
+            created.extend(str(item) for item in dirs if isinstance(item, str))
+        try:
+            current = Path(os.path.abspath(_plan_path(row.get("destination"), root, "destination")))
+            original = Path(os.path.abspath(_plan_path(row.get("source"), root, "source")))
+        except PlanError as exc:
+            conflicts.append(f"history row: {exc}")
+            continue
+        label = _label(root, current)
+        problem = None
+        for path, kind in ((current, "organized"), (original, "original")):
+            if path == root or not is_within(path, root, resolve=False):
+                problem = f"{_label(root, path)}: {kind} path is outside the selected folder"
+                break
             try:
-                if not current.is_symlink():
-                    raise PlanError(f"organized symlink changed or is missing: {current}")
-            except OSError as exc:
-                raise PlanError(f"cannot inspect organized symlink {current}: {exc}") from exc
-        else:
-            validate_source_path(root, current)
-        if row.get("result_state") is not None and not _state_matches(
-            current, row["result_state"]
-        ):
-            raise PlanError(f"organized file changed since apply: {current}")
-
-        if mode in {"move", "rename"}:
-            original_safe = validate_destination_path(
-                root, original, allow_existing=True
-            )
-            if original_safe.exists() or original_safe.is_symlink():
-                raise PlanError(
-                    f"cannot undo because the original path is occupied: {original_safe}"
-                )
-        else:
-            # Copy/symlink undo never modifies the still-present original, but
-            # it must remain in the selected root.
-            if not is_within(original, root, resolve=False):
-                raise PlanError(f"original path is outside selected folder: {original}")
-            original_safe = original
-
+                ensure_no_symlink_components(root, path, include_leaf=False)
+            except SafetyError as exc:
+                problem = f"{_label(root, path)}: {exc}"
+                break
         backup: Optional[Path] = None
-        if row.get("backup"):
+        if problem is None and row.get("backup"):
             try:
                 backup = validate_internal_path(root, Path(str(row["backup"])))
             except SafetyError as exc:
-                raise PlanError(str(exc)) from exc
-            if not backup.exists() or backup.is_symlink():
-                raise PlanError(f"overwrite backup is missing or unsafe: {backup}")
-            expected_backup = row.get("backup_state")
-            if expected_backup is not None and not _state_matches(
-                backup, expected_backup
-            ):
-                raise PlanError(f"overwrite backup changed: {backup}")
+                problem = f"{label}: {exc}"
+        if problem is not None:
+            conflicts.append(problem)
+            continue
+        current_key, original_key = reservation_key(current), reservation_key(original)
+        if current_key in seen_current or original_key in seen_original:
+            conflicts.append(f"{label}: appears more than once in the history")
+            continue
+        seen_current.add(current_key)
+        seen_original.add(original_key)
 
-        if current in seen_current or original_safe in seen_original:
-            raise PlanError(f"duplicate path in undo snapshot row {index}")
-        seen_current.add(current)
-        seen_original.add(original_safe)
-        prepared.append(
-            {
+        state = str(row.get("state") or "moved")
+        result_state = row.get("result_state") if isinstance(row.get("result_state"), dict) else None
+        backup_state = row.get("backup_state") if isinstance(row.get("backup_state"), dict) else None
+        cur_here = os.path.lexists(current)
+        orig_here = os.path.lexists(original)
+        backup_here = backup is not None and os.path.lexists(backup)
+
+        def entry(action: str, **extra: Any) -> UndoRow:
+            fields: Dict[str, Any] = {
+                "action": action,
                 "current": current,
-                "original": original_safe,
+                "original": original,
+                "result_state": result_state,
                 "backup": backup,
+                "backup_state": backup_state,
             }
-        )
-    return prepared
+            fields.update(extra)
+            return UndoRow(**fields)
+
+        if state == "pending":
+            rows.append(entry("never_moved", backup=None))
+            continue
+
+        if backup_here:
+            if backup is not None and backup.is_symlink():
+                conflicts.append(f"{label}: overwrite backup is unsafe")
+                continue
+            if backup_state is not None and not _state_matches(backup, backup_state):
+                conflicts.append(f"{label}: overwrite backup changed")
+                continue
+
+        if state == "backup_only":
+            if not backup_here:
+                if cur_here and backup_state is not None and _state_matches(current, backup_state):
+                    rows.append(entry("already_restored", backup=None))
+                else:
+                    conflicts.append(f"{label}: overwrite backup is missing")
+                continue
+            if cur_here:
+                conflicts.append(
+                    f"{label}: path is occupied, so the overwritten file cannot go back"
+                )
+                continue
+            rows.append(entry("restore_backup"))
+            continue
+
+        # A row whose backup is gone but whose old file is back in place and
+        # whose original is restored was finished by an interrupted undo.
+        if (
+            backup is not None
+            and not backup_here
+            and backup_state is not None
+            and cur_here
+            and _state_matches(current, backup_state)
+        ):
+            if mode in {"move", "rename"} and orig_here and (
+                result_state is None or _state_matches(original, result_state)
+            ):
+                rows.append(entry("already_restored", backup=None))
+                continue
+            if mode in {"copy", "symlink"}:
+                rows.append(entry("already_removed", backup=None))
+                continue
+
+        if mode in {"move", "rename"}:
+            if cur_here and orig_here and _same_inode(current, original):
+                rows.append(entry("already_restored", drop_link=True))
+            elif cur_here:
+                if not _is_regular(current):
+                    conflicts.append(f"{label}: is no longer a regular file")
+                elif result_state is not None and not _state_matches(current, result_state):
+                    conflicts.append(f"{label}: organized file changed since apply")
+                elif orig_here:
+                    conflicts.append(
+                        f"{_label(root, original)}: original path is occupied"
+                    )
+                elif backup is not None and not backup_here:
+                    conflicts.append(f"{label}: overwrite backup is missing")
+                else:
+                    rows.append(entry("restore"))
+            elif orig_here and (result_state is None or _state_matches(original, result_state)):
+                rows.append(entry("already_restored"))
+            elif orig_here:
+                conflicts.append(
+                    f"{_label(root, original)}: organized file is missing and the "
+                    "original path holds a different file"
+                )
+            else:
+                conflicts.append(f"{label}: organized file is missing")
+            continue
+
+        # copy / symlink: the original never moved; remove what apply made.
+        if not cur_here:
+            rows.append(entry("already_removed"))
+            continue
+        if mode == "symlink":
+            try:
+                target_ok = current.is_symlink() and (
+                    result_state is None
+                    or os.readlink(current) == result_state.get("target")
+                )
+            except OSError:
+                target_ok = False
+            if not target_ok:
+                conflicts.append(f"{label}: organized symlink changed or is missing")
+                continue
+        else:
+            if not _is_regular(current):
+                conflicts.append(f"{label}: is no longer a regular file")
+                continue
+            if result_state is not None and not _state_matches(current, result_state):
+                conflicts.append(f"{label}: organized file changed since apply")
+                continue
+            if not _is_regular(original):
+                conflicts.append(
+                    f"{_label(root, original)}: original is missing, so the copy "
+                    "is the only one left"
+                )
+                continue
+        rows.append(entry("remove_copy"))
+    return UndoPlan(rows, conflicts, created)
 
 
-def _rollback_undo(runtime: List[Dict[str, Any]]) -> List[str]:
+def _rollback_undo(runtime: List[Dict[str, Any]], quarantine: Path) -> List[str]:
     errors: List[str] = []
     for item in reversed(runtime):
         current: Path = item["current"]
@@ -780,14 +1147,31 @@ def _rollback_undo(runtime: List[Dict[str, Any]]) -> List[str]:
                 if backup is None:
                     raise OSError("undo rollback lost its backup path")
                 backup.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(current, backup)
+                fsops.move_no_overwrite(current, backup, quarantine_dir=quarantine)
             if item.get("restored"):
-                os.replace(original, current)
-            elif staged is not None and (staged.exists() or staged.is_symlink()):
-                os.replace(staged, current)
+                fsops.move_no_overwrite(original, current, quarantine_dir=quarantine)
+            elif staged is not None and os.path.lexists(staged):
+                if os.path.lexists(current):
+                    raise FileExistsError(errno.EEXIST, "path is occupied", str(current))
+                os.rename(staged, current)
         except OSError as exc:
             errors.append(f"undo rollback failed for {current}: {exc}")
     return errors
+
+
+def latest_snapshot(folder: Path) -> Optional[Dict[str, Any]]:
+    """The snapshot undo would act on next, including an unrecovered journal.
+
+    Read-only: an interrupted journal is recovered in memory only. Raises
+    HistoryError or JournalError when either cannot be read.
+    """
+    from . import journal
+
+    root = resolved_root(folder)
+    history = HistoryManager(root)
+    history.check_readable()
+    recovered = journal.recover(root, history, dry_run=True)
+    return recovered or history.peek()
 
 
 def undo_latest(
@@ -797,109 +1181,177 @@ def undo_latest(
     force: bool = False,
     expected_id: str | None = None,
 ) -> TransactionResult:
-    """Safely undo the latest journal snapshot without losing history on error.
+    """Undo the latest history snapshot, listing every conflict first.
 
     ``expected_id`` binds an interactive confirmation to the exact history
     entry the user reviewed. It closes the gap where another process could add
     a newer transaction between displaying Undo and handling the click.
+    An interrupted transaction is recovered from its journal first (in memory
+    only on ``dry_run``), so it can be undone like any other.
     """
+    from . import journal
+
     try:
         root = resolved_root(folder)
     except SafetyError as exc:
-        return TransactionResult("", "undo", 0, errors=[str(exc)])
+        return TransactionResult("", "undo", 0, dry_run=dry_run, errors=[str(exc)])
     history = HistoryManager(root)
-    snapshot = history.peek()
-    if not snapshot:
-        return TransactionResult("", "undo", 0, errors=["no undo history found"])
-    rows = _history_rows(snapshot)
-    transaction_id = str(snapshot.get("id") or "legacy")
-    mode = str(snapshot.get("mode", "move"))
-    if expected_id is not None and expected_id != transaction_id:
-        return TransactionResult(
-            transaction_id,
-            mode,
-            len(rows),
-            dry_run=dry_run,
-            errors=["undo history changed; review the latest transaction again"],
-        )
     try:
-        prepared = _validate_undo(root, snapshot)
-    except (PlanError, SafetyError, OSError) as exc:
-        return TransactionResult(
-            transaction_id, mode, len(rows), dry_run=dry_run, errors=[str(exc)]
-        )
+        history.check_readable()
+    except HistoryError as exc:
+        return TransactionResult("", "undo", 0, dry_run=dry_run, errors=[str(exc)])
     danger = dangerous_target(root)
     if danger and not force:
         return TransactionResult(
-            transaction_id,
-            mode,
-            len(prepared),
+            "",
+            "undo",
+            0,
             dry_run=dry_run,
             errors=[f"{danger}; pass the explicit override to continue"],
         )
-    if dry_run:
+
+    def refused(snapshot: Optional[Dict[str, Any]], message: str, recovered: str = "") -> TransactionResult:
         return TransactionResult(
-            transaction_id,
-            mode,
-            len(prepared),
-            completed=len(prepared),
-            dry_run=True,
+            str((snapshot or {}).get("id") or ""),
+            str((snapshot or {}).get("mode") or "undo"),
+            len(_history_rows(snapshot)) if snapshot else 0,
+            dry_run=dry_run,
+            errors=[message],
+            recovered=recovered,
         )
 
-    result = TransactionResult(transaction_id, mode, len(prepared))
+    if dry_run:
+        try:
+            recovered = journal.recover(root, history, dry_run=True)
+            snapshot = recovered or history.peek()
+        except (HistoryError, journal.JournalError) as exc:
+            return refused(None, str(exc))
+        recovered_id = str(recovered.get("id") or "") if recovered else ""
+        if not snapshot:
+            return refused(None, "no undo history found")
+        transaction_id = str(snapshot.get("id") or "legacy")
+        if expected_id is not None and expected_id != transaction_id:
+            return refused(
+                snapshot, "undo history changed; review the latest transaction again", recovered_id
+            )
+        plan = plan_undo(root, snapshot)
+        return TransactionResult(
+            transaction_id,
+            str(snapshot.get("mode", "move")),
+            len(plan.rows) + len(plan.conflicts),
+            completed=0 if plan.conflicts else plan.to_change,
+            dry_run=True,
+            errors=list(plan.conflicts),
+            conflicts=list(plan.conflicts),
+            skipped=plan.skipped,
+            recovered=recovered_id,
+        )
+
+    result = TransactionResult("", "undo", 0)
     runtime: List[Dict[str, Any]] = []
-    undo_dir = root / INTERNAL_DIRNAME / "undo" / uuid.uuid4().hex
+    quarantine: Optional[Path] = None
+    undo_dir: Optional[Path] = None
+    snapshot: Optional[Dict[str, Any]] = None
     try:
         with FolderLock(root):
-            latest = history.peek()
-            if not latest:
-                raise PlanError("undo history disappeared")
-            if snapshot.get("id") is not None and latest.get("id") != snapshot.get("id"):
-                raise PlanError("undo history changed before apply")
-            prepared = _validate_undo(root, latest)
-            validate_internal_path(root, undo_dir)
-            for index, operation in enumerate(prepared):
-                current: Path = operation["current"]
-                original: Path = operation["original"]
-                backup: Optional[Path] = operation.get("backup")
+            recovered = journal.recover(root, history)
+            if recovered:
+                result.recovered = str(recovered.get("id") or "")
+            snapshot = history.peek()
+            if not snapshot:
+                result.errors.append("no undo history found")
+                return result
+            transaction_id = str(snapshot.get("id") or "legacy")
+            mode = str(snapshot.get("mode", "move"))
+            result.transaction_id = transaction_id
+            result.mode = mode
+            if expected_id is not None and expected_id != transaction_id:
+                result.planned = len(_history_rows(snapshot))
+                result.errors.append(
+                    "undo history changed; review the latest transaction again"
+                )
+                return result
+            plan = plan_undo(root, snapshot)
+            result.planned = len(plan.rows) + len(plan.conflicts)
+            if plan.conflicts:
+                result.conflicts = list(plan.conflicts)
+                result.errors = list(plan.conflicts)
+                return result
+            folder_id = transaction_id if journal._ID.match(transaction_id) else uuid.uuid4().hex
+            quarantine = journal.quarantine_dir(root, folder_id)
+            undo_dir = validate_internal_path(root, _internal_root(root) / "undo" / folder_id)
+            for index, row in enumerate(plan.rows):
                 item: Dict[str, Any] = {
-                    "current": current,
-                    "original": original,
-                    "backup": backup,
+                    "current": row.current,
+                    "original": row.original,
+                    "backup": row.backup,
                     "restored": False,
                     "backup_restored": False,
                 }
                 runtime.append(item)
-                if mode in {"move", "rename"}:
-                    original.parent.mkdir(parents=True, exist_ok=True)
-                    validate_destination_path(root, original, allow_existing=False)
-                    shutil.move(str(current), str(original))
+                changed = False
+                if row.action == "restore":
+                    row.original.parent.mkdir(parents=True, exist_ok=True)
+                    validate_destination_path(root, row.original, allow_existing=False)
+                    fsops.move_no_overwrite(
+                        row.current,
+                        row.original,
+                        quarantine_dir=quarantine,
+                        expected_state=row.result_state,
+                    )
                     item["restored"] = True
-                else:
+                    changed = True
+                elif row.action == "already_restored" and row.drop_link:
+                    fsops.drop_redundant_link(row.original, row.current)
+                elif row.action == "remove_copy":
                     undo_dir.mkdir(parents=True, exist_ok=True)
                     staged = validate_internal_path(
-                        root, undo_dir / f"{index:06d}-{current.name}"
+                        root, undo_dir / f"{index:06d}-{uuid.uuid4().hex[:8]}"
                     )
-                    os.replace(current, staged)
+                    os.rename(row.current, staged)
                     item["staged"] = staged
-                if backup is not None:
-                    validate_destination_path(root, current, allow_existing=False)
-                    os.replace(backup, current)
+                    changed = True
+                if (
+                    row.action != "never_moved"
+                    and row.backup is not None
+                    and os.path.lexists(row.backup)
+                ):
+                    validate_destination_path(root, row.current, allow_existing=False)
+                    fsops.move_no_overwrite(
+                        row.backup,
+                        row.current,
+                        quarantine_dir=quarantine,
+                        expected_state=row.backup_state,
+                    )
                     item["backup_restored"] = True
-                result.completed += 1
+                    changed = True
+                if changed:
+                    result.completed += 1
+                else:
+                    result.skipped += 1
 
-            history.pop(expected_id=snapshot.get("id"))
+            # Staged copies and links were made by apply and their originals
+            # are still in place, so removing them loses nothing.
             for item in runtime:
                 staged = item.get("staged")
-                if staged is not None and (staged.exists() or staged.is_symlink()):
-                    staged.unlink()
+                if staged is not None and os.path.lexists(staged):
+                    os.unlink(staged)
+            fsops.remove_recorded_dirs(root, plan.created_dirs)
+            history.pop(expected_id=snapshot.get("id"))
             history.discard_backups(snapshot)
-            _remove_empty_parents(undo_dir, root)
+            _tidy_internal(
+                root,
+                undo_dir,
+                quarantine,
+                _internal_root(root) / "backups" / folder_id,
+                journal.journal_dir(root),
+            )
     except BaseException as exc:
         result.errors.append(str(exc))
-        result.errors.extend(_rollback_undo(runtime))
+        result.errors.extend(_rollback_undo(runtime, quarantine or (_internal_root(root) / "quarantine" / "undo")))
         result.rolled_back = bool(runtime)
         result.completed = 0
+        result.skipped = 0
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
     return result

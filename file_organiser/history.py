@@ -2,17 +2,23 @@
 
 Supports a multi-level undo stack (last N snapshots). Older single-dict
 history files are loaded as a one-element stack for backward compatibility.
+
+The history fails closed: a file that exists but cannot be read, or has the
+wrong shape, raises :class:`HistoryError` instead of being treated as empty,
+and it is never overwritten. Overwrite backups that age out of the stack go
+to the OS Trash; if the Trash refuses them, the snapshot is kept.
 """
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from .trash import TrashUnavailableError, trash_path
 
 HISTORY_FILENAME = ".organizer_history.json"
 MAX_HISTORY_STACK = 10
@@ -20,20 +26,49 @@ MAX_HISTORY_STACK = 10
 # A move record is (current_path, original_path) for undo restoration.
 MoveRecord = Tuple[Path, Path]
 
+_SNAPSHOT_KEYS = ("id", "operations", "summary", "status", "origin", "notes")
+
+
+class HistoryError(RuntimeError):
+    """The undo history exists but cannot be read safely. Nothing was changed."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        self.path = path
+        self.reason = reason
+        super().__init__(
+            f"undo history at {path} is unreadable; nothing was changed. "
+            "Move it aside or run `file-organiser doctor`."
+        )
+
+
+class _ShapeError(ValueError):
+    pass
+
 
 def _snapshot_from_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize a snapshot dict to the standard shape."""
+    moves = data.get("moves", [])
+    if not isinstance(moves, list):
+        raise _ShapeError("a snapshot's moves are not a list")
+    if "operations" in data and not isinstance(data["operations"], list):
+        raise _ShapeError("a snapshot's operations are not a list")
     snapshot = {
         "timestamp": data.get("timestamp") or datetime.now().isoformat(timespec="seconds"),
         "mode": data.get("mode", "move"),
-        "moves": data.get("moves", []),
+        "moves": moves,
     }
     # Version 3 snapshots carry enough detail to verify and fully reverse an
     # overwrite. Preserve these optional fields while loading v1/v2 history.
-    for key in ("id", "operations", "summary"):
+    for key in _SNAPSHOT_KEYS:
         if key in data:
             snapshot[key] = data[key]
     return snapshot
+
+
+def _snapshots(items: List[Any]) -> List[Dict[str, Any]]:
+    if not all(isinstance(item, dict) for item in items):
+        raise _ShapeError("a snapshot is not an object")
+    return [_snapshot_from_dict(item) for item in items]
 
 
 def _parse_stack(raw: Any) -> List[Dict[str, Any]]:
@@ -43,20 +78,24 @@ def _parse_stack(raw: Any) -> List[Dict[str, Any]]:
       - New format: ``{"version": 3, "stack": [snapshot, ...]}``
       - Legacy list: ``[snapshot, ...]``
       - Legacy single snapshot: ``{"timestamp": ..., "mode": ..., "moves": [...]}``
+
+    Anything else raises ``_ShapeError``.
     """
     if raw is None:
         return []
     if isinstance(raw, list):
-        return [_snapshot_from_dict(s) for s in raw if isinstance(s, dict)]
+        return _snapshots(raw)
     if not isinstance(raw, dict):
-        return []
+        raise _ShapeError("the history is not a JSON object or list")
     # New stack format
-    if "stack" in raw and isinstance(raw["stack"], list):
-        return [_snapshot_from_dict(s) for s in raw["stack"] if isinstance(s, dict)]
+    if "stack" in raw:
+        if not isinstance(raw["stack"], list):
+            raise _ShapeError("the history stack is not a list")
+        return _snapshots(raw["stack"])
     # Legacy single snapshot (has moves key, no stack)
     if "moves" in raw:
         return [_snapshot_from_dict(raw)]
-    return []
+    raise _ShapeError("the history has no stack")
 
 
 class HistoryManager:
@@ -72,18 +111,28 @@ class HistoryManager:
         self.history_path = folder / HISTORY_FILENAME
 
     def _read_raw(self) -> Any:
-        if not self.history_path.exists():
+        if not os.path.lexists(self.history_path):
             return None
         try:
             with self.history_path.open("r", encoding="utf-8") as f:
                 return json.load(f)
-        except (json.JSONDecodeError, OSError):
-            return None
+        except (ValueError, OSError) as exc:  # JSONDecodeError, UnicodeError
+            raise HistoryError(self.history_path, str(exc)) from exc
 
     def _write_stack(self, stack: List[Dict[str, Any]]) -> None:
-        """Atomically write the stack and clean backups aged out of history."""
-        dropped = stack[:-MAX_HISTORY_STACK] if len(stack) > MAX_HISTORY_STACK else []
-        trimmed = stack[-MAX_HISTORY_STACK:]
+        """Atomically write the stack, sending aged-out backups to the Trash.
+
+        A snapshot whose backups the Trash refuses is kept, so the stack can
+        hold more than ``MAX_HISTORY_STACK`` entries rather than lose a file.
+        """
+        trimmed = stack
+        if len(stack) > MAX_HISTORY_STACK:
+            kept = [
+                snapshot
+                for snapshot in stack[:-MAX_HISTORY_STACK]
+                if not self._trash_snapshot_backups(snapshot)
+            ]
+            trimmed = kept + stack[-MAX_HISTORY_STACK:]
         payload = {
             "version": 3,
             "stack": trimmed,
@@ -107,12 +156,34 @@ class HistoryManager:
             except OSError:
                 pass
             raise
-        for snapshot in dropped:
-            self._cleanup_snapshot_backups(snapshot)
 
     def load_stack(self) -> List[Dict[str, Any]]:
-        """Return all snapshots oldest → newest (dicts with timestamp/mode/moves)."""
-        return _parse_stack(self._read_raw())
+        """Return all snapshots oldest → newest (dicts with timestamp/mode/moves).
+
+        Raises :class:`HistoryError` when the file exists but is unreadable.
+        """
+        raw = self._read_raw()
+        try:
+            return _parse_stack(raw)
+        except _ShapeError as exc:
+            raise HistoryError(self.history_path, str(exc)) from exc
+
+    def check_readable(self) -> None:
+        """Raise :class:`HistoryError` unless the history is absent or valid."""
+        self.load_stack()
+
+    def contains(self, transaction_id: str) -> bool:
+        return any(
+            str(snapshot.get("id") or "") == transaction_id
+            for snapshot in self.load_stack()
+        )
+
+    def push(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        """Push a complete snapshot dict (used by journal recovery)."""
+        stack = self.load_stack()
+        stack.append(dict(snapshot))
+        self._write_stack(stack)
+        return snapshot
 
     def save(
         self,
@@ -122,26 +193,25 @@ class HistoryManager:
         transaction_id: str | None = None,
         operations: List[Dict[str, Any]] | None = None,
         summary: Dict[str, Any] | None = None,
+        status: str = "applied",
     ) -> Dict[str, Any]:
         """Push a new snapshot onto the history stack.
 
         ``operations`` is optional for compatibility. Transactional callers
         use it to store fingerprints and backups for conflict-safe undo.
         """
-        stack = self.load_stack()
-        snapshot = {
+        snapshot: Dict[str, Any] = {
             "id": transaction_id or uuid.uuid4().hex,
             "timestamp": datetime.now().isoformat(timespec="seconds"),
             "mode": mode,
+            "status": status,
             "moves": [[str(current), str(original)] for current, original in moves],
         }
         if operations is not None:
             snapshot["operations"] = operations
         if summary is not None:
             snapshot["summary"] = summary
-        stack.append(snapshot)
-        self._write_stack(stack)
-        return snapshot
+        return self.push(snapshot)
 
     def load(self) -> List[MoveRecord]:
         """Return moves from the most recent snapshot, or an empty list."""
@@ -185,12 +255,27 @@ class HistoryManager:
         stack = self.load_stack()
         result: List[Dict[str, Any]] = []
         for i, snap in enumerate(reversed(stack)):
+            summary = snap.get("summary") if isinstance(snap.get("summary"), dict) else {}
+            mode = str(snap.get("mode", "move"))
+            try:
+                count = int(summary.get("count", len(snap.get("moves", []))))
+                size = int(summary.get("total_bytes") or 0)
+            except (TypeError, ValueError):
+                count, size = len(snap.get("moves", [])), 0
             result.append(
                 {
                     "index": i,  # 0 = most recent
+                    "id": str(snap.get("id") or "legacy"),
                     "timestamp": snap.get("timestamp", "?"),
-                    "mode": snap.get("mode", "move"),
-                    "count": len(snap.get("moves", [])),
+                    "mode": mode,
+                    "count": count,
+                    "status": str(snap.get("status") or "applied"),
+                    "origin": str(
+                        snap.get("origin")
+                        or summary.get("origin")
+                        or ("rename" if mode == "rename" else "apply")
+                    ),
+                    "bytes": size,
                 }
             )
         return result
@@ -203,43 +288,44 @@ class HistoryManager:
             except OSError:
                 pass
 
-    def _cleanup_snapshot_backups(self, snapshot: Dict[str, Any]) -> None:
-        """Remove transaction backups referenced by an aged-out snapshot.
+    def _trash_snapshot_backups(self, snapshot: Dict[str, Any]) -> bool:
+        """Send a snapshot's overwrite backups to the Trash.
 
-        History is user-editable JSON, so paths are accepted only when they
-        resolve below this folder's private backup directory and are not
-        symlinks.
+        Returns False when the Trash refused any backup; that backup is left
+        exactly where it is. History is user-editable JSON, so a path is used
+        only when it lies below this folder's private backup directory and is
+        not a symlink; other entries are ignored, never deleted.
         """
         try:
             root = self.folder.resolve(strict=True)
         except OSError:
-            return
+            return False
         backup_root = root / ".file-organiser" / "backups"
-        candidates: List[Path] = []
-        for operation in snapshot.get("operations", []):
+        complete = True
+        for operation in snapshot.get("operations") or []:
             if not isinstance(operation, dict) or not operation.get("backup"):
                 continue
-            candidates.append(Path(str(operation["backup"])))
-        for candidate in candidates:
+            candidate = Path(str(operation["backup"]))
             try:
-                resolved_parent = candidate.parent.resolve(strict=False)
-                resolved_parent.relative_to(backup_root)
+                candidate.parent.resolve(strict=False).relative_to(backup_root)
             except (OSError, RuntimeError, ValueError):
                 continue
+            if not os.path.lexists(candidate) or candidate.is_symlink():
+                continue
             try:
-                if candidate.is_symlink():
-                    continue
-                candidate.unlink()
-            except OSError:
+                trash_path(candidate)
+            except TrashUnavailableError:
+                complete = False
                 continue
             parent = candidate.parent
             while parent != backup_root and parent != root:
                 try:
-                    parent.rmdir()
+                    parent.rmdir()  # empty private backup folders only
                 except OSError:
                     break
                 parent = parent.parent
+        return complete
 
-    def discard_backups(self, snapshot: Dict[str, Any]) -> None:
-        """Public cleanup hook used after a successful transactional undo."""
-        self._cleanup_snapshot_backups(snapshot)
+    def discard_backups(self, snapshot: Dict[str, Any]) -> bool:
+        """Send any leftover backups of an undone snapshot to the Trash."""
+        return self._trash_snapshot_backups(snapshot)

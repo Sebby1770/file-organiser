@@ -528,29 +528,36 @@ def build_parser() -> argparse.ArgumentParser:
     # --- clean ---
     sp_clean = subparsers.add_parser(
         "clean",
-        help="Safe junk cleanup (empty files, .DS_Store, Thumbs.db, …).",
+        help="Safe junk cleanup (empty files, .DS_Store, Thumbs.db, …) to the Trash.",
         description=(
-            "Remove empty (0-byte) files and common junk names. "
-            "Always dry-run unless --apply. Never touches history/hash cache."
+            "Move empty (0-byte) files and common junk names to the OS Trash. "
+            "Always dry-run unless --apply. Never touches history/hash cache, "
+            "marker files such as __init__.py or .gitkeep, or anything inside "
+            "a project folder or app bundle."
         ),
     )
     _add_folder_arg(sp_clean)
     sp_clean.add_argument(
         "--apply",
         action="store_true",
-        help="Actually delete junk (default is dry-run).",
+        help="Move junk to the OS Trash (default is dry-run). Nothing is deleted permanently.",
+    )
+    sp_clean.add_argument(
+        "--i-mean-it",
+        action="store_true",
+        help="Allow cleaning $HOME or a drive root (refused by default).",
     )
     sp_clean.add_argument(
         "--empty-files",
         action="store_true",
         default=True,
-        help="Remove 0-byte files (default: on).",
+        help="Include 0-byte files (default: on).",
     )
     sp_clean.add_argument(
         "--no-empty-files",
         action="store_false",
         dest="empty_files",
-        help="Do not remove empty files.",
+        help="Leave empty files alone.",
     )
     sp_clean.add_argument(
         "--junk",
@@ -558,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="GLOB",
         help=(
-            "Junk name pattern to remove (repeatable). "
+            "Junk name pattern to clean (repeatable). "
             f"Default: {', '.join(DEFAULT_JUNK_PATTERNS[:5])}, …"
         ),
     )
@@ -765,8 +772,9 @@ def build_parser() -> argparse.ArgumentParser:
         "duplicates",
         help="Find duplicate files by content (SHA-256).",
         description=(
-            "Scan for files with identical content and optionally delete extras. "
-            "Uses an on-disk hash cache for faster re-runs. Always reports reclaimable space."
+            "Scan for files with identical content and optionally move extras to "
+            "the OS Trash. Uses an on-disk hash cache for faster re-runs. Always "
+            "reports reclaimable space."
         ),
     )
     _add_folder_arg(sp_dup)
@@ -821,16 +829,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp_dup.add_argument(
         "--delete-dupes",
         action="store_true",
-        help="Delete duplicate files, keeping one per group.",
+        help=(
+            "Move duplicate files to the OS Trash, keeping one per group. "
+            "If the Trash is unavailable nothing is deleted."
+        ),
     )
     sp_dup.add_argument(
         "--trash",
         action="store_true",
-        help=(
-            "With --delete-dupes, move duplicates to the OS trash "
-            "(requires: pip install file-organiser[trash]). "
-            "Falls back to permanent delete with a warning if unavailable."
-        ),
+        help="Kept for compatibility: Trash is always used.",
     )
     sp_dup.add_argument(
         "--no-cache",
@@ -841,12 +848,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--keep",
         choices=("oldest", "newest", "largest"),
         default="oldest",
-        help="Which file to keep when deleting dupes (default: oldest).",
+        help="Which file to keep when trashing dupes (default: oldest).",
     )
     sp_dup.add_argument(
         "--dry-run",
         action="store_true",
-        help="With --delete-dupes, show what would be deleted without deleting.",
+        help="With --delete-dupes, show what would be trashed without moving anything.",
     )
     _add_verbosity(sp_dup)
 
@@ -1241,6 +1248,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if args.command == "clean":
+            clean_errors: List[str] = []
             clean_folder(
                 folder,
                 console,
@@ -1251,8 +1259,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 exclude=getattr(args, "exclude", None) or None,
                 max_depth=getattr(args, "max_depth", None),
                 quiet=quiet,
+                force=getattr(args, "i_mean_it", False),
+                errors_out=clean_errors,
             )
-            return 0
+            return 1 if clean_errors else 0
 
         if args.command == "rename":
             rename_files(
@@ -1282,6 +1292,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         if args.command == "duplicates":
             min_size = _resolve_min_size(getattr(args, "min_size", None), console)
+            dup_errors: List[str] = []
             find_and_report_duplicates(
                 folder,
                 console,
@@ -1294,10 +1305,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 delete_dupes=args.delete_dupes,
                 keep=args.keep,
                 dry_run=args.dry_run,
-                use_trash=getattr(args, "trash", False),
                 use_cache=not getattr(args, "no_cache", False),
+                errors_out=dup_errors,
             )
-            return 0
+            return 1 if dup_errors else 0
 
         if args.command == "extensions":
             min_size = _resolve_min_size(getattr(args, "min_size", None), console)

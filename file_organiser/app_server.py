@@ -22,12 +22,14 @@ from .audit import audit_folder, tidy_plan
 from .disk import candidate_roots, prune_tree, scan_usage, text_map
 from .duplicates import choose_keeper, file_sha256, find_duplicates, reclaimable_bytes
 from .explain import explain_path
-from .history import HistoryManager
+from .history import HistoryError
+from .journal import JournalError
 from .organizer import build_preview_plan
 from .rules import available_profiles, load_rules
 from .scanner import format_size
-from .safety import dangerous_target
-from .transaction import TransactionResult, execute_plan, undo_latest
+from .safety import SafetyError, dangerous_target
+from .transaction import TransactionResult, execute_plan, latest_snapshot, undo_latest
+from .trash import trash_path
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -82,28 +84,18 @@ def _transaction_payload(result: TransactionResult) -> dict[str, Any]:
         "dry_run": result.dry_run,
         "rolled_back": result.rolled_back,
         "errors": list(result.errors),
+        "conflicts": list(result.conflicts),
+        "skipped": result.skipped,
+        "recovered": result.recovered,
     }
     if result.errors:
         payload["error"] = result.errors[0]
     return payload
 
 
-def _trash(path: Path) -> str:
-    """Move *path* to the OS Trash, failing closed if that is unavailable.
-
-    The desktop UI promises a recoverable Trash action. Falling back to
-    ``unlink`` would turn a recoverable action into permanent deletion, so this
-    helper deliberately never performs a direct delete.
-    """
-    try:
-        from send2trash import send2trash
-    except ImportError as exc:
-        raise OSError("Trash is unavailable; nothing was deleted") from exc
-    try:
-        send2trash(str(path))
-    except Exception as exc:  # send2trash uses platform-specific exception types
-        raise OSError("Could not move this item to Trash; nothing was deleted") from exc
-    return "trashed"
+# The desktop UI promises a recoverable Trash action. trash_path never falls
+# back to unlink; it raises TrashUnavailableError (an OSError) instead.
+_trash = trash_path
 
 
 def _loopback_host(host: str) -> bool:
@@ -675,7 +667,17 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 }
             if busy:
                 return {"ok": True, "busy": True, "pending": pending, "undo": None}
-            snapshot = HistoryManager(root).peek()
+            try:
+                # Includes an interrupted run, recovered in memory only.
+                snapshot = latest_snapshot(root)
+            except (HistoryError, JournalError, SafetyError) as exc:
+                return {
+                    "ok": True,
+                    "busy": False,
+                    "pending": pending,
+                    "undo": None,
+                    "error": str(exc),
+                }
             if not snapshot:
                 return {
                     "ok": True,
@@ -703,8 +705,11 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                     "timestamp": str(snapshot.get("timestamp") or ""),
                     "mode": str(snapshot.get("mode") or "move"),
                     "count": count,
+                    "status": str(snapshot.get("status") or "applied"),
                     "ready": checked.ok,
                     "error": checked.errors[0] if checked.errors else "",
+                    "conflicts": list(checked.conflicts),
+                    "recovered": checked.recovered,
                 },
             }
 

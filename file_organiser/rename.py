@@ -9,7 +9,7 @@ from typing import List, Optional, Sequence, Tuple
 from rich.console import Console
 from rich.table import Table
 
-from .history import HistoryManager
+from .history import HistoryError, HistoryManager
 from .scanner import INTERNAL_FILENAMES, format_size, iter_files
 
 # Tokens in --pattern: {n}, {n:04d}, {name}, {stem}, {ext}, {ext_no_dot}
@@ -194,6 +194,13 @@ def rename_files(
                 f"Re-run with [bold]--apply[/bold] to execute."
             )
         return len(pairs)
+
+    try:
+        # Never rename files that undo could not then record.
+        HistoryManager(folder).check_readable()
+    except HistoryError as exc:
+        console.print(f"[red]Rename refused:[/red] {exc}")
+        return 0
 
     history_moves: List[Tuple[Path, Path]] = []
     errors: List[str] = []

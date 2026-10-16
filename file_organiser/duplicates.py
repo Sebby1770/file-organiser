@@ -21,6 +21,7 @@ from rich.progress import (
 from rich.table import Table
 
 from .scanner import HASH_CACHE_FILENAME, format_size, iter_files
+from .trash import TrashUnavailableError, trash_available, trash_path
 
 KeepPolicy = Literal["oldest", "newest", "largest"]
 
@@ -47,30 +48,18 @@ def file_sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
 
 
 def send2trash_available() -> bool:
-    """Return True if the optional send2trash package is importable."""
-    try:
-        import send2trash  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    """Return True if the OS Trash backend (send2trash) can be used."""
+    return trash_available()
 
 
-def delete_path(path: Path, *, use_trash: bool = False) -> str:
-    """Delete *path*, optionally via OS trash.
+def delete_path(path: Path, *, use_trash: bool = True) -> str:
+    """Move *path* to the OS Trash and return ``"trashed"``.
 
-    Returns the action taken: ``"trashed"`` or ``"deleted"``.
-
-    When *use_trash* is True and send2trash is installed, moves to trash.
-    Otherwise permanently deletes (caller should warn when trash was requested
-    but unavailable).
+    Duplicates are always trashed; *use_trash* is accepted for compatibility
+    and ignored. Raises :class:`TrashUnavailableError` (an ``OSError``) when
+    the Trash is missing or refuses the file. Nothing is ever unlinked.
     """
-    if use_trash and send2trash_available():
-        from send2trash import send2trash
-
-        send2trash(str(path))
-        return "trashed"
-    path.unlink()
-    return "deleted"
+    return trash_path(path)
 
 
 class HashCache:
@@ -195,6 +184,8 @@ def find_duplicates(
 
     Uses a thread pool for parallel hashing and an optional on-disk hash cache
     keyed by path + mtime + size. Returns only groups with 2+ files, keyed by hash.
+    Empty files are never duplicates: they free no space, and many of them are
+    markers such as ``__init__.py`` that must stay where they are.
     """
     files = iter_files(
         folder,
@@ -212,6 +203,8 @@ def find_duplicates(
         try:
             size = path.stat().st_size
         except OSError:
+            continue
+        if size == 0:
             continue
         by_size[size].append(path)
 
@@ -327,6 +320,18 @@ def reclaimable_bytes(
     return total, count
 
 
+def _still_duplicate(path: Path, digest: str) -> Optional[str]:
+    """Return why *path* must not be trashed now, or None if it still matches."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return "is no longer a regular file"
+        if file_sha256(path) != digest:
+            return "changed since the scan"
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
 def find_and_report_duplicates(
     folder: Path,
     console: Console,
@@ -340,20 +345,31 @@ def find_and_report_duplicates(
     delete_dupes: bool = False,
     keep: KeepPolicy = "oldest",
     dry_run: bool = False,
-    use_trash: bool = False,
+    use_trash: bool = True,
     use_cache: bool = True,
+    errors_out: Optional[List[str]] = None,
 ) -> int:
-    """Find duplicates, print a table, optionally delete extras.
+    """Find duplicates, print a table, optionally move extras to the Trash.
 
-    When *use_trash* is True and send2trash is available, duplicates are moved
-    to the OS trash instead of permanent delete. If trash was requested but
-    send2trash is missing, falls back to permanent delete with a warning.
+    Extras always go to the OS Trash (*use_trash* is kept for compatibility).
+    Each extra, and its group's keeper, is hashed again right before the
+    move; a file that changed is skipped. If the Trash is unavailable or
+    refuses a file, nothing more is moved and nothing is ever unlinked.
+    Problems are appended to *errors_out* when given.
 
     Returns the number of duplicate groups found.
     """
+    errors: List[str] = []
+
+    def finish(count: int) -> int:
+        if errors_out is not None:
+            errors_out.extend(errors)
+        return count
+
     if not folder.exists() or not folder.is_dir():
         console.print(f"[red]Error:[/red] '{folder}' is not a valid directory.")
-        return 0
+        errors.append(f"not a valid directory: {folder}")
+        return finish(0)
 
     console.print(f"Scanning for duplicates in [cyan]{folder}[/cyan] ...")
     cache = HashCache(folder) if use_cache else None
@@ -378,7 +394,7 @@ def find_and_report_duplicates(
 
     if not groups:
         console.print("[green]No duplicate files found.[/green]")
-        return 0
+        return finish(0)
 
     table = Table(title=f"Duplicate groups: {folder}", header_style="bold cyan")
     table.add_column("Hash (short)", style="dim")
@@ -406,48 +422,68 @@ def find_and_report_duplicates(
     )
 
     if not delete_dupes:
-        return len(groups)
+        return finish(len(groups))
 
-    trash_ok = send2trash_available()
-    actually_trash = bool(use_trash and trash_ok)
-    if use_trash and not trash_ok:
-        console.print(
-            "[yellow]Warning:[/yellow] send2trash not installed — "
-            "permanently deleting instead.\n"
-            "  Install: [bold]pip install file-organiser[trash][/bold]"
+    if not dry_run and not send2trash_available():
+        message = (
+            "Trash is unavailable; nothing was deleted. "
+            "Install send2trash (pip install send2trash) and try again."
         )
+        console.print(f"[red]Error:[/red] {message}")
+        errors.append(message)
+        return finish(len(groups))
 
-    deleted = 0
-    errors: List[str] = []
     mode_tag = "[yellow](dry-run)[/yellow] " if dry_run else ""
-    action_word = "trash" if actually_trash else "delete"
-    console.print(f"{mode_tag}{action_word.capitalize()}ing duplicates (keeping {keep})...")
+    console.print(f"{mode_tag}Moving duplicates to the Trash (keeping {keep})...")
 
+    trashed = 0
+    skipped = 0
+    stopped = False
     for digest, paths in groups.items():
+        if stopped:
+            break
         keeper = choose_keeper(paths, keep=keep)
+        if not dry_run:
+            keeper_problem = _still_duplicate(keeper, digest)
+            if keeper_problem is not None:
+                # Never trash the extras when the copy we keep is in doubt.
+                console.print(
+                    f"  [yellow]skipped group[/yellow] {keeper}: keeper {keeper_problem}"
+                )
+                skipped += len(paths) - 1
+                continue
         for path in paths:
             if path == keeper:
                 continue
+            if dry_run:
+                console.print(f"  [dim]would trash[/dim] {path}")
+                trashed += 1
+                continue
+            problem = _still_duplicate(path, digest)
+            if problem is not None:
+                console.print(f"  [yellow]skipped[/yellow] {path}: {problem}")
+                skipped += 1
+                continue
             try:
-                if dry_run:
-                    verb = "would trash" if actually_trash else "would delete"
-                    console.print(f"  [dim]{verb}[/dim] {path}")
-                else:
-                    action = delete_path(path, use_trash=actually_trash)
-                    color = "yellow" if action == "trashed" else "red"
-                    console.print(f"  [{color}]{action}[/{color}] {path}")
-                deleted += 1
-            except OSError as e:
-                errors.append(f"{path}: {e}")
+                delete_path(path)
+            except TrashUnavailableError as exc:
+                errors.append(f"{path}: {exc}")
+                stopped = True
+                break
+            console.print(f"  [yellow]trashed[/yellow] {path}")
+            trashed += 1
 
     if dry_run:
-        verb = "trash" if actually_trash else "delete"
-        console.print(f"[yellow]Dry run:[/yellow] would {verb} {deleted} file(s).")
+        console.print(f"[yellow]Dry run:[/yellow] would move {trashed} file(s) to the Trash.")
     else:
-        verb = "Trashed" if actually_trash else "Deleted"
-        console.print(f"[green]✓[/green] {verb} {deleted} duplicate file(s).")
+        console.print(f"[green]✓[/green] Moved {trashed} duplicate file(s) to the Trash.")
+    if skipped:
+        console.print(f"[yellow]Skipped {skipped} file(s) that changed since the scan.[/yellow]")
     if errors:
-        console.print(f"[red]Encountered {len(errors)} error(s):[/red]")
+        console.print(
+            f"[red]Stopped: {len(errors)} file(s) could not be moved to the Trash; "
+            "the remaining files were left in place.[/red]"
+        )
         for err in errors:
             console.print(f"  [red]•[/red] {err}")
-    return len(groups)
+    return finish(len(groups))

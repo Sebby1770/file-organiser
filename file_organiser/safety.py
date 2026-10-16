@@ -10,16 +10,64 @@ rejected. This prevents a category such as ``../Elsewhere`` or a symlinked
 from __future__ import annotations
 
 import os
+import re
 import stat
+import unicodedata
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Union
+
+# Folders that the OS or an app treats as one item. Organising must never
+# split them, and clean never reaches inside them.
+PACKAGE_SUFFIXES = (
+    ".app",
+    ".bundle",
+    ".framework",
+    ".plugin",
+    ".kext",
+    ".appex",
+    ".xpc",
+    ".photoslibrary",
+    ".musiclibrary",
+    ".tvlibrary",
+    ".imovielibrary",
+    ".fcpbundle",
+    ".logicx",
+    ".band",
+    ".sparsebundle",
+    ".xcodeproj",
+    ".xcworkspace",
+    ".playground",
+    ".pages",
+    ".numbers",
+    ".key",
+    ".rtfd",
+)
+
+# Any of these inside a folder marks it as a project that must stay intact.
+PROJECT_MARKERS = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "pyproject.toml",
+        "setup.py",
+        "package.json",
+        "Cargo.toml",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "Gemfile",
+        "composer.json",
+        "CMakeLists.txt",
+    }
+)
 
 
 class SafetyError(ValueError):
     """Raised when an operation would cross a safety boundary."""
 
 
-def dangerous_target(folder: Path) -> str | None:
+def dangerous_target(folder: Path, *, action: str = "organize") -> str | None:
     """Return a reason if *folder* is too broad, else ``None``."""
     try:
         resolved = folder.expanduser().resolve()
@@ -28,13 +76,63 @@ def dangerous_target(folder: Path) -> str | None:
     home = Path.home().resolve()
     roots = {Path("/").resolve()}
     if resolved in roots:
-        return "refusing to organize the filesystem root"
+        return f"refusing to {action} the filesystem root"
     if resolved == home:
-        return "refusing to organize the home directory (too broad)"
+        return f"refusing to {action} the home directory (too broad)"
     # Drive roots on Windows, e.g. C:\
     if len(resolved.parts) == 1:
-        return "refusing to organize a drive root"
+        return f"refusing to {action} a drive root"
     return None
+
+
+def reservation_key(path: Union[str, "os.PathLike[str]"]) -> str:
+    """Return the key two destinations collide on, on any common filesystem.
+
+    macOS and Windows volumes usually ignore case, and APFS also treats NFC
+    and NFD spellings of a name as the same file. Plans reserve names by this
+    key so a preview never promises two names the volume would merge.
+    """
+    return unicodedata.normalize("NFC", os.fspath(path)).casefold()
+
+
+_NUMBERED_STEM = re.compile(r"^(?P<base>.*\S) \((?P<number>\d+)\)$")
+
+
+def numbered_candidates(destination: Path) -> Iterator[Path]:
+    """Yield ``name (n).ext`` alternatives for a taken destination.
+
+    An existing counter is continued, so ``notes (1).txt`` is followed by
+    ``notes (2).txt`` rather than ``notes (1) (1).txt``.
+    """
+    stem, suffix, parent = destination.stem, destination.suffix, destination.parent
+    match = _NUMBERED_STEM.match(stem)
+    if match:
+        base, counter = match.group("base"), int(match.group("number")) + 1
+    else:
+        base, counter = stem, 1
+    while True:
+        yield parent / f"{base} ({counter}){suffix}"
+        counter += 1
+
+
+def is_package_dir(path: Path) -> bool:
+    """True for a folder the OS treats as one item (app bundle, library, ...)."""
+    if not path.name.lower().endswith(PACKAGE_SUFFIXES):
+        return False
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def is_project_root(path: Path) -> bool:
+    """True when *path* is a folder holding a version-control or build marker."""
+    try:
+        if not stat.S_ISDIR(path.lstat().st_mode):
+            return False
+    except OSError:
+        return False
+    return any(os.path.lexists(path / marker) for marker in PROJECT_MARKERS)
 
 
 def validate_category_name(category: object) -> str:

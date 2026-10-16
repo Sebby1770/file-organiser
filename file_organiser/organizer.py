@@ -11,11 +11,14 @@ from rich.console import Console
 from rich.table import Table
 from rich.tree import Tree as RichTree
 
-from .history import HISTORY_FILENAME, HistoryManager
+from .history import HISTORY_FILENAME, HistoryError, HistoryManager
+from .journal import JournalError
 from .report import write_report
 from .rules import category_for_path
 from .safety import (
     SafetyError,
+    numbered_candidates,
+    reservation_key,
     resolved_root,
     validate_category_name,
     validate_destination_path,
@@ -25,7 +28,9 @@ from .transaction import (
     PlanError,
     build_plan,
     execute_plan,
+    latest_snapshot,
     read_plan,
+    snapshot_tracks_dirs,
     undo_latest,
 )
 
@@ -33,16 +38,50 @@ ConflictStrategy = Literal["rename", "skip", "overwrite"]
 DateSource = Literal["mtime", "ctime"]
 
 def unique_destination(dest: Path) -> Path:
-    """If dest already exists, append ' (1)', ' (2)', ... until unique."""
+    """If dest already exists, append ' (1)', ' (2)', ... until unique.
+
+    A name that already ends in ' (n)' continues from n + 1.
+    """
     if not dest.exists():
         return dest
-    stem, suffix, parent = dest.stem, dest.suffix, dest.parent
-    counter = 1
-    while True:
-        candidate = parent / f"{stem} ({counter}){suffix}"
+    for candidate in numbered_candidates(dest):
         if not candidate.exists():
             return candidate
-        counter += 1
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _within(root: Path, folder: Path, path: Path) -> Path:
+    """*path* (found under *folder*) re-expressed below the resolved *root*."""
+    try:
+        return root / path.relative_to(folder)
+    except ValueError:
+        return path
+
+
+def _reserve_destination(
+    dest: Path,
+    planned: set,
+    on_conflict: str,
+) -> Optional[Path]:
+    """Pick the destination for one planned move, or None to skip it.
+
+    *planned* holds :func:`reservation_key` values, so two names that a
+    case-insensitive or normalising volume would merge never both appear.
+    """
+    taken = dest.exists() or reservation_key(dest) in planned
+    if taken:
+        if on_conflict == "skip":
+            return None
+        if on_conflict == "overwrite" and reservation_key(dest) not in planned:
+            # Allow overwrite of an existing file; still avoid a double plan.
+            planned.add(reservation_key(dest))
+            return dest
+        for candidate in numbered_candidates(dest):
+            if not candidate.exists() and reservation_key(candidate) not in planned:
+                dest = candidate
+                break
+    planned.add(reservation_key(dest))
+    return dest
 
 
 # Public alias used by tests / external callers
@@ -129,8 +168,13 @@ def plan_moves(
     )
     pairs: List[Tuple[Path, Path]] = []
     skips: List[str] = []
-    # Track planned dests within this run to avoid collisions
-    planned: set[Path] = set()
+    # Reservation keys of destinations planned in this run. Sources are
+    # reserved too: no move may land on another file's current name.
+    planned: set[str] = {
+        reservation_key(_within(root, folder, src))
+        for files in grouped.values()
+        for src in files
+    }
 
     for category, files in grouped.items():
         for src in files:
@@ -151,28 +195,11 @@ def plan_moves(
             except OSError:
                 pass
 
-            if dest in planned or dest.exists():
-                if on_conflict == "skip" and (dest.exists() or dest in planned):
-                    skips.append(f"skip (exists): {src.name}")
-                    continue
-                if on_conflict == "overwrite" and dest not in planned:
-                    # allow overwrite of existing; still avoid double plan
-                    pass
-                else:
-                    # rename until free among disk + planned
-                    candidate = dest
-                    if dest.exists() or dest in planned:
-                        stem, suffix, parent = dest.stem, dest.suffix, dest.parent
-                        counter = 1
-                        while True:
-                            candidate = parent / f"{stem} ({counter}){suffix}"
-                            if not candidate.exists() and candidate not in planned:
-                                break
-                            counter += 1
-                    dest = candidate
-
-            planned.add(dest)
-            pairs.append((src, dest))
+            chosen = _reserve_destination(dest, planned, on_conflict)
+            if chosen is None:
+                skips.append(f"skip (exists): {src.name}")
+                continue
+            pairs.append((src, chosen))
 
     return pairs, skips
 
@@ -543,6 +570,8 @@ def plan_moves_interactive(
     use_magic: bool = False,
     use_smart: bool = False,
     max_depth: int | None = None,
+    older_than: float | None = None,
+    newer_than: float | None = None,
 ) -> Tuple[List[Tuple[Path, Path]], List[str]]:
     """Like plan_moves, but prompt for category on Other/unknown files."""
     from .rules import OTHER_CATEGORY
@@ -554,6 +583,8 @@ def plan_moves_interactive(
         exclude=exclude,
         include=include,
         min_size=min_size,
+        older_than=older_than,
+        newer_than=newer_than,
         use_mime=use_mime,
         use_magic=use_magic,
         use_smart=use_smart,
@@ -586,7 +617,7 @@ def plan_moves_interactive(
 
     pairs: List[Tuple[Path, Path]] = []
     skips: List[str] = []
-    planned: set[Path] = set()
+    planned: set[str] = {reservation_key(src) for src, _category in assignments}
 
     for src, category in assignments:
         try:
@@ -605,26 +636,11 @@ def plan_moves_interactive(
         except OSError:
             pass
 
-        if dest in planned or dest.exists():
-            if on_conflict == "skip" and (dest.exists() or dest in planned):
-                skips.append(f"skip (exists): {src.name}")
-                continue
-            if on_conflict == "overwrite" and dest not in planned:
-                pass
-            else:
-                candidate = dest
-                if dest.exists() or dest in planned:
-                    stem, suffix, parent = dest.stem, dest.suffix, dest.parent
-                    counter = 1
-                    while True:
-                        candidate = parent / f"{stem} ({counter}){suffix}"
-                        if not candidate.exists() and candidate not in planned:
-                            break
-                        counter += 1
-                dest = candidate
-
-        planned.add(dest)
-        pairs.append((src, dest))
+        chosen = _reserve_destination(dest, planned, on_conflict)
+        if chosen is None:
+            skips.append(f"skip (exists): {src.name}")
+            continue
+        pairs.append((src, chosen))
 
     return pairs, skips
 
@@ -772,8 +788,8 @@ def organize(
     success = result.completed
     if result.ok and not dry_run and not quiet:
         console.print(
-            f"[green]✓[/green] Organized {success} file(s) atomically "
-            f"([dim]{result.transaction_id[:8]}[/dim]). "
+            f"[green]✓[/green] Organized {success} file(s) "
+            f"(transaction [dim]{result.transaction_id[:8]}[/dim]). "
             f"Run [bold]undo[/bold] to revert."
         )
     elif result.ok and dry_run and not quiet:
@@ -835,7 +851,11 @@ def undo(
     history = HistoryManager(folder)
 
     if list_only:
-        snaps = history.list_snapshots()
+        try:
+            snaps = history.list_snapshots()
+        except HistoryError as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            return 0
         if not snaps:
             console.print(f"[yellow]No undo history found in[/yellow] {folder}")
             return 0
@@ -844,36 +864,46 @@ def undo(
         table.add_column("When", style="white")
         table.add_column("Mode", style="magenta")
         table.add_column("Files", justify="right", style="green")
+        table.add_column("Status", style="yellow")
         for s in snaps:
             label = "most recent" if s["index"] == 0 else str(s["index"])
-            table.add_row(label, s["timestamp"], s["mode"], str(s["count"]))
+            table.add_row(label, s["timestamp"], s["mode"], str(s["count"]), s["status"])
         console.print(table)
         console.print(
             f"[dim]{len(snaps)} snapshot(s). Run [bold]undo[/bold] to pop the most recent.[/dim]"
         )
         return 0
 
-    snapshot = history.peek()
+    try:
+        snapshot = latest_snapshot(folder)
+    except (HistoryError, JournalError, SafetyError) as exc:
+        console.print(f"[red]Undo refused:[/red] {exc}")
+        return 0
     if not snapshot:
         console.print(f"[yellow]No undo history found in[/yellow] {folder}")
         return 0
 
-    moves = [(Path(src), Path(dst)) for src, dst in snapshot.get("moves", [])]
     mode = snapshot.get("mode", "move")
+    count = len(snapshot.get("moves", []))
     if not quiet:
+        if snapshot.get("status") == "interrupted":
+            console.print(
+                f"[yellow]Transaction {str(snapshot.get('id'))[:8]} was interrupted;"
+                f"[/yellow] {count} file(s) had moved before it stopped."
+            )
         console.print(
-            f"Reverting [bold]{len(moves)}[/bold] file(s) in [cyan]{folder}[/cyan] "
+            f"Reverting [bold]{count}[/bold] file(s) in [cyan]{folder}[/cyan] "
             f"([dim]{mode}[/dim])"
         )
     result = undo_latest(folder, dry_run=dry_run, force=force)
     restored = result.completed
 
-    # Clean up empty directories under the folder (category / date nests)
-    if result.ok and not dry_run:
-        _cleanup_empty_dirs(folder)
-
-    remaining = history.load_stack()
-    if not quiet:
+    remaining = []
+    try:
+        remaining = history.load_stack()
+    except HistoryError:
+        pass
+    if not quiet and result.ok:
         action = "Would remove" if dry_run and mode in ("copy", "symlink") else (
             "Would restore" if dry_run else (
                 "Removed" if mode in ("copy", "symlink") else "Restored"
@@ -881,16 +911,34 @@ def undo(
         )
         extra = (
             f" ({len(remaining)} snapshot(s) remaining)"
-            if remaining
+            if remaining and not dry_run
             else ""
         )
-        console.print(f"[green]✓[/green] {action} {restored} file(s).{extra}")
-    if result.errors and not quiet:
+        already = (
+            f" {result.skipped} needed nothing (already back or never moved)."
+            if result.skipped
+            else ""
+        )
+        console.print(f"[green]✓[/green] {action} {restored} file(s).{extra}{already}")
+        if mode in ("move", "copy", "symlink") and not snapshot_tracks_dirs(snapshot):
+            console.print(
+                "[dim]Category folders from an older version were left in place; "
+                f"run `file-organiser prune {folder} --dry-run` to review them.[/dim]"
+            )
+    if result.conflicts and not quiet:
+        console.print(
+            f"[red]Undo refused: {len(result.conflicts)} conflict(s); nothing was changed.[/red]"
+        )
+        for conflict in result.conflicts:
+            console.print(f"  [red]•[/red] {conflict}")
+    elif result.errors and not quiet:
         label = "Undo rolled back" if result.rolled_back else "Undo refused"
         console.print(f"[red]{label} ({len(result.errors)} error(s)):[/red]")
         for err in result.errors:
             console.print(f"  [red]•[/red] {err}")
-    return restored
+    if not result.ok:
+        return 0
+    return restored + result.skipped
 
 
 def find_files(
@@ -1165,29 +1213,6 @@ def show_extensions(
     return len(by_ext_count)
 
 
-def _cleanup_empty_dirs(folder: Path) -> None:
-    """Remove empty subdirectories under folder (deepest first)."""
-    # Walk bottom-up
-    try:
-        dirs = sorted(
-            [p for p in folder.rglob("*") if p.is_dir() and not p.is_symlink()],
-            key=lambda p: len(p.parts),
-            reverse=True,
-        )
-    except OSError:
-        return
-    for d in dirs:
-        try:
-            next(d.iterdir())
-        except StopIteration:
-            try:
-                d.rmdir()
-            except OSError:
-                pass
-        except OSError:
-            pass
-
-
 def apply_saved_plan(
     plan_path: Path,
     console: Console,
@@ -1195,7 +1220,7 @@ def apply_saved_plan(
     dry_run: bool = True,
     force: bool = False,
 ) -> int:
-    """Validate and atomically execute a saved organize plan."""
+    """Validate and execute a saved organize plan as one journalled transaction."""
     try:
         data = read_plan(plan_path)
     except PlanError as exc:
