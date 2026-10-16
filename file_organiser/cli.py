@@ -15,17 +15,20 @@ from .console_util import make_console
 from .diff import diff_folders
 from .duplicates import default_workers, find_and_report_duplicates
 from .organizer import (
+    OrganizeOutcome,
     build_preview_plan,
     find_files,
-    organize,
+    history_entries,
+    organize_outcome,
     preview,
     prune_empty_dirs,
     show_extensions,
+    show_history,
     show_stats,
     show_tree,
-    undo,
+    undo_outcome,
 )
-from .rename import rename_files
+from .rename import rename_outcome
 from .rules import (
     OTHER_CATEGORY,
     available_profiles,
@@ -34,7 +37,7 @@ from .rules import (
     load_rules,
 )
 from .scanner import parse_duration, parse_size
-from .transaction import write_plan
+from .transaction import TransactionResult, write_plan
 
 
 def _add_folder_arg(sp: argparse.ArgumentParser) -> None:
@@ -155,8 +158,74 @@ def _add_scan_opts(sp: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_organize_opts(sp: argparse.ArgumentParser) -> None:
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number, got {value!r}")
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
+def _add_plan_opts(sp: argparse.ArgumentParser, *, watch: bool = False) -> None:
+    """Options that shape an organise plan (organize, preview, plan, watch)."""
+    sp.add_argument(
+        "--settle",
+        type=str,
+        default=None,
+        metavar="AGE",
+        help=(
+            "Skip files changed within AGE; they may still be writing "
+            f"(e.g. 30s, 2m; default {'2m' if watch else '0'})."
+        ),
+    )
+    sp.add_argument(
+        "--include-projects",
+        action="store_true",
+        help=(
+            "With -r, also organise inside project folders (.git, pyproject.toml, "
+            "package.json, ...). App bundles and libraries are never entered."
+        ),
+    )
+    sp.add_argument(
+        "--keep-structure",
+        action="store_true",
+        help=(
+            "With -r, keep each file's subfolder path under its category "
+            "(Category/<subfolder>/<name>)."
+        ),
+    )
+    sp.add_argument(
+        "--duplicates",
+        choices=("keep", "skip"),
+        default="keep",
+        help=(
+            "skip: leave files identical to another planned file or to one already "
+            "in the destination where they are (default: keep). Never deletes."
+        ),
+    )
+    sp.add_argument(
+        "--max-files",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="Plan at most N files, in a fixed order; run again to continue.",
+    )
+
+
+def _add_json_result(sp: argparse.ArgumentParser) -> None:
+    sp.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Print one file-organiser/result JSON document on stdout and nothing else.",
+    )
+
+
+def _add_organize_opts(sp: argparse.ArgumentParser, *, watch: bool = False) -> None:
     _add_scan_opts(sp)
+    _add_plan_opts(sp, watch=watch)
     sp.add_argument(
         "--copy",
         action="store_true",
@@ -197,7 +266,10 @@ def _add_organize_opts(sp: argparse.ArgumentParser) -> None:
     sp.add_argument(
         "--prune-empty",
         action="store_true",
-        help="After move-mode organize, remove empty directories left behind.",
+        help=(
+            "After a move, remove the source folders it emptied. Folders that "
+            "were already empty, hidden folders and the root are left alone."
+        ),
     )
     _add_verbosity(sp)
 
@@ -250,6 +322,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow organizing $HOME or a drive root (refused by default).",
     )
+    _add_json_result(sp_organize)
     sp_organize.add_argument(
         "--interactive",
         "-i",
@@ -269,6 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_folder_arg(sp_preview)
     _add_config_arg(sp_preview)
     _add_scan_opts(sp_preview)
+    _add_plan_opts(sp_preview)
     sp_preview.add_argument(
         "--by-date",
         action="store_true",
@@ -306,6 +380,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_folder_arg(sp_plan)
     _add_config_arg(sp_plan)
     _add_scan_opts(sp_plan)
+    _add_plan_opts(sp_plan)
     plan_mode = sp_plan.add_mutually_exclusive_group()
     plan_mode.add_argument("--copy", action="store_true", help="Plan copies instead of moves.")
     plan_mode.add_argument(
@@ -506,7 +581,28 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow undo at $HOME or a drive root (refused by default).",
     )
+    _add_json_result(sp_undo)
     _add_verbosity(sp_undo)
+
+    # --- history ---
+    sp_history = subparsers.add_parser(
+        "history",
+        help="List the transactions undo can revert, newest first.",
+        description=(
+            "Show each recorded transaction (organize, apply, rename, recovered "
+            "interrupted runs) with its origin, mode, size and status, and whether "
+            "the latest one can be undone right now. Changes nothing."
+        ),
+    )
+    _add_folder_arg(sp_history)
+    sp_history.add_argument(
+        "--limit",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="Show only the newest N transactions.",
+    )
+    _add_json_result(sp_history)
 
     # --- prune ---
     sp_prune = subparsers.add_parser(
@@ -651,6 +747,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Limit recursive scan depth.",
     )
+    sp_rename.add_argument(
+        "--i-mean-it",
+        action="store_true",
+        help="Allow renaming in $HOME or a drive root (refused by default).",
+    )
+    _add_json_result(sp_rename)
     _add_verbosity(sp_rename)
 
     # --- diff ---
@@ -868,7 +970,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_folder_arg(sp_watch)
     _add_config_arg(sp_watch)
-    _add_organize_opts(sp_watch)
+    _add_organize_opts(sp_watch, watch=True)
+    sp_watch.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print each burst's plan and move nothing.",
+    )
 
     # --- categories ---
     sp_cat = subparsers.add_parser(
@@ -920,6 +1027,19 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Write the tidy preview as a SHA-256 verified transaction plan. Implies --preview. Does not apply it.",
     )
+    sp_audit.add_argument(
+        "--duplicates",
+        choices=("keep", "skip"),
+        default="keep",
+        help="With --save, leave identical copies out of the plan (default: keep).",
+    )
+    sp_audit.add_argument(
+        "--max-files",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="With --save, plan at most N moves; run again to continue.",
+    )
 
     # --- doctor ---
     sp_doc = subparsers.add_parser(
@@ -950,6 +1070,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show moves without applying (default).",
     )
+    _add_json_result(sp_apply)
 
     # --- web / studio ---
     sp_web = subparsers.add_parser(
@@ -1020,6 +1141,39 @@ def _resolve_rules(config_arg: Optional[Path], profile: str | None = None) -> di
     return load_rules(path, profile=profile)
 
 
+def _history_command(
+    folder: Path,
+    console,
+    *,
+    limit: Optional[int],
+    json_mode: bool,
+    command: str,
+) -> int:
+    """``history`` (and its alias ``undo --list``)."""
+    from .history import HistoryError
+    from .journal import JournalError
+    from .safety import SafetyError
+
+    if not folder.is_dir():
+        message = f"'{folder}' is not a valid directory."
+        console.print(f"[red]Error:[/red] {message}")
+        if json_mode:
+            _emit_json(result_document(command, ok=False, errors=[message], message=message))
+        return 1
+    if not json_mode:
+        return 0 if show_history(folder, console, limit=limit) is not None else 1
+    try:
+        entries = history_entries(folder, limit=limit)
+    except (HistoryError, JournalError, SafetyError) as exc:
+        _emit_json(result_document(command, ok=False, errors=[str(exc)], message=str(exc)))
+        return 1
+    document = result_document(command, ok=True, dry_run=True, message="")
+    document["transaction_id"] = entries[0]["id"] if entries else None
+    document["transactions"] = entries
+    _emit_json(document)
+    return 0
+
+
 def list_categories(
     console,
     config: Optional[Path] = None,
@@ -1054,10 +1208,91 @@ def list_profiles(console, config: Optional[Path] = None) -> None:
     console.print(table)
 
 
+RESULT_SCHEMA = "file-organiser/result"
+RESULT_VERSION = 1
+_JSON_COMMANDS = {"organize", "apply", "undo", "rename", "history"}
+
+
+def result_document(
+    command: str,
+    *,
+    ok: bool,
+    dry_run: bool = False,
+    folder: Optional[Path] = None,
+    outcome: Optional["OrganizeOutcome"] = None,
+    result: Optional["TransactionResult"] = None,
+    mode: Optional[str] = None,
+    errors: Optional[List[str]] = None,
+    message: str = "",
+) -> dict:
+    """The one ``file-organiser/result`` document ``--json`` prints."""
+    if outcome is not None and result is None:
+        result = outcome.result
+    skipped = []
+    for path, reason in (outcome.skipped if outcome is not None else []):
+        label = str(path)
+        if folder is not None:
+            try:
+                label = path.relative_to(folder).as_posix()
+            except ValueError:
+                pass
+        skipped.append({"path": label, "reason": reason})
+    all_errors = list(errors or [])
+    if result is not None:
+        all_errors.extend(e for e in result.errors if e not in result.conflicts)
+    if not ok and not all_errors:
+        text = message or (outcome.message if outcome is not None else "")
+        if text and not (result is not None and result.conflicts):
+            all_errors.append(text)
+    if mode is None:
+        if outcome is not None:
+            mode = outcome.mode
+        elif result is not None:
+            mode = result.mode
+    planned = 0
+    if result is not None:
+        planned = result.planned
+    elif outcome is not None:
+        planned = len(outcome.rows)
+    return {
+        "schema": RESULT_SCHEMA,
+        "version": RESULT_VERSION,
+        "command": command,
+        "ok": bool(ok),
+        "dry_run": bool(dry_run),
+        "transaction_id": (result.transaction_id or None) if result is not None else None,
+        "mode": mode,
+        "planned": planned,
+        "completed": result.completed if result is not None else 0,
+        "rolled_back": bool(result.rolled_back) if result is not None else False,
+        "skipped": skipped,
+        "skip_summary": dict(outcome.skip_summary) if outcome is not None else {},
+        "truncated": dict(outcome.truncated) if outcome is not None and outcome.truncated else None,
+        "conflicts": list(result.conflicts) if result is not None else [],
+        "errors": all_errors,
+        "message": message or (outcome.message if outcome is not None else ""),
+    }
+
+
+def _emit_json(document: dict) -> None:
+    import json
+
+    sys.stdout.write(json.dumps(document, indent=2) + "\n")
+    sys.stdout.flush()
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     console = make_console()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    json_mode = bool(getattr(args, "as_json", False)) and args.command in _JSON_COMMANDS
+    if json_mode:
+        # stdout carries exactly one JSON document; human output is muted.
+        console = make_console(quiet=True)
+
+    def json_failure(message: str) -> None:
+        if json_mode:
+            _emit_json(result_document(args.command, ok=False, errors=[message], message=message))
 
     try:
         if not args.command:
@@ -1113,18 +1348,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 profile=getattr(args, "profile", None),
             )
             report = audit_folder(folder, rules, preview=bool(args.preview or args.save))
+            tidy_info: dict = {}
             if args.save:
                 from rich.markup import escape
 
+                from .audit import tidy_preview
                 from .safety import SafetyError
                 from .transaction import PlanError
 
                 saved = args.save.expanduser().resolve()
+                if args.duplicates != "keep" or args.max_files is not None:
+                    report["preview"] = tidy_preview(
+                        folder,
+                        rules,
+                        duplicates=args.duplicates,
+                        max_files=args.max_files,
+                        info=tidy_info,
+                    )
                 # The report shows exactly the plan that was written, with
                 # the same id and SHA-256 fingerprints as `plan` uses.
                 report["preview"] = without_plan_file(report["preview"], saved)
                 try:
-                    report["plan"] = write_tidy_plan(folder, rules, saved, report["preview"])
+                    report["plan"] = write_tidy_plan(
+                        folder, rules, saved, report["preview"], info=tidy_info
+                    )
                 except (PlanError, SafetyError, OSError) as exc:
                     console.print(
                         f"[red]Error:[/red] could not save the tidy plan: {escape(str(exc))}"
@@ -1138,6 +1385,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 # Filenames are data, not Rich markup: "[draft] notes.txt"
                 # must print as-is, and "[/x].txt" must not crash the report.
                 console.print(format_audit(report), markup=False)
+                truncated = tidy_info.get("truncated")
+                if truncated:
+                    console.print(
+                        f"Planned {truncated['limit']} of {truncated['total']} files; "
+                        "run again to continue.",
+                        markup=False,
+                    )
             return 0
 
         if args.command == "advise":
@@ -1157,18 +1411,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 0
 
         if args.command == "apply":
-            from .organizer import apply_saved_plan
+            from .organizer import apply_saved_plan_result
 
             dry = not getattr(args, "apply", False)
-            completed = apply_saved_plan(
+            applied, apply_error = apply_saved_plan_result(
                 args.plan.expanduser().resolve(),
                 console,
                 dry_run=dry,
                 force=getattr(args, "i_mean_it", False),
             )
-            # Zero operations is a valid, successful no-op plan. Negative is
-            # reserved for unreadable, unsafe, stale, or rolled-back plans.
-            return 0 if completed >= 0 else 1
+            # Zero operations is a valid, successful no-op plan. Unreadable,
+            # unsafe, stale, or rolled-back plans exit 1.
+            ok = applied is not None and applied.ok
+            if json_mode:
+                _emit_json(
+                    result_document(
+                        "apply",
+                        ok=ok,
+                        dry_run=dry,
+                        result=applied,
+                        errors=[apply_error] if apply_error else None,
+                        message=apply_error,
+                    )
+                )
+            return 0 if ok else 1
 
         if args.command == "doctor":
             from .doctor import doctor_folder
@@ -1225,18 +1491,36 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         quiet = getattr(args, "quiet", False)
         verbose = getattr(args, "verbose", False)
 
+        if args.command == "history" or (
+            args.command == "undo" and getattr(args, "list_history", False)
+        ):
+            return _history_command(
+                folder,
+                console,
+                limit=getattr(args, "limit", None),
+                json_mode=json_mode,
+                command=args.command,
+            )
+
         if args.command == "undo":
-            restored = undo(
+            undone = undo_outcome(
                 folder,
                 console,
                 quiet=quiet,
-                list_only=getattr(args, "list_history", False),
                 dry_run=getattr(args, "dry_run", False),
                 force=getattr(args, "i_mean_it", False),
             )
-            if getattr(args, "list_history", False):
-                return 0
-            return 0 if restored > 0 else 1
+            if json_mode:
+                _emit_json(
+                    result_document(
+                        "undo",
+                        ok=undone.ok,
+                        dry_run=getattr(args, "dry_run", False),
+                        folder=folder,
+                        outcome=undone,
+                    )
+                )
+            return 0 if undone.ok else 1
 
         if args.command == "prune":
             prune_empty_dirs(
@@ -1265,7 +1549,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 1 if clean_errors else 0
 
         if args.command == "rename":
-            rename_files(
+            renamed = rename_outcome(
                 folder,
                 console,
                 pattern=getattr(args, "pattern", None),
@@ -1275,8 +1559,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 recursive=getattr(args, "recursive", False),
                 max_depth=getattr(args, "max_depth", None),
                 quiet=quiet,
+                force=getattr(args, "i_mean_it", False),
             )
-            return 0
+            if json_mode:
+                _emit_json(
+                    result_document(
+                        "rename",
+                        ok=renamed.ok,
+                        dry_run=not getattr(args, "apply", False),
+                        folder=folder,
+                        outcome=renamed,
+                    )
+                )
+            return 0 if renamed.ok else 1
 
         if args.command == "bench":
             benchmark_folder(
@@ -1340,6 +1635,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 newer_than = parse_duration(args.newer_than)
         except ValueError as exc:
             console.print(f"[red]Error:[/red] {exc}")
+            json_failure(str(exc))
             return 2
         exclude: List[str] = list(getattr(args, "exclude", None) or [])
         include: List[str] = list(getattr(args, "include", None) or [])
@@ -1347,6 +1643,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         use_magic = bool(getattr(args, "magic", False))
         use_smart = bool(getattr(args, "smart", False))
         max_depth = getattr(args, "max_depth", None)
+        settle_default = 120.0 if args.command == "watch" else 0.0
+        try:
+            settle = (
+                parse_duration(args.settle)
+                if getattr(args, "settle", None)
+                else settle_default
+            )
+        except ValueError as exc:
+            console.print(f"[red]Error:[/red] {exc}")
+            json_failure(str(exc))
+            return 2
+        plan_options = dict(
+            settle=settle,
+            include_projects=bool(getattr(args, "include_projects", False)),
+            keep_structure=bool(getattr(args, "keep_structure", False)),
+            duplicates=getattr(args, "duplicates", "keep"),
+            max_files=getattr(args, "max_files", None),
+        )
 
         if args.command == "plan":
             output = args.output.expanduser().resolve()
@@ -1378,6 +1692,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 mode=mode,
                 profile=profile,
                 content_hash=not args.fast_fingerprint,
+                **plan_options,
             )
             write_plan(output, plan)
             verification = plan.get("verification", "unknown")
@@ -1389,6 +1704,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"[dim]Plan {str(plan['id'])[:8]} · {mode} · {verification}. "
                 f"Validate with `file-organiser apply {output}`; commit with `--apply`.[/dim]"
             )
+            skipped_total = sum(plan.get("skip_summary", {}).values())
+            if skipped_total:
+                console.print(
+                    f"[dim]{skipped_total} file(s) or folder(s) left alone; "
+                    "reasons are in the plan's skip_summary.[/dim]"
+                )
+            truncated = plan.get("truncated")
+            if truncated:
+                console.print(
+                    f"[yellow]Planned {plan['count']} of {truncated['total']} files; "
+                    "run again to continue.[/yellow]"
+                )
             return 0
 
         if args.command == "stats":
@@ -1461,11 +1788,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 as_json=getattr(args, "as_json", False),
                 on_conflict=getattr(args, "on_conflict", "rename"),
                 profile=profile,
+                **plan_options,
             )
             return 0
 
         if args.command == "organize":
-            organize(
+            if json_mode and getattr(args, "interactive", False):
+                message = "--json cannot be combined with --interactive"
+                json_failure(message)
+                return 2
+            organized = organize_outcome(
                 folder,
                 rules,
                 console,
@@ -1491,23 +1823,50 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 force=getattr(args, "i_mean_it", False),
                 older_than=older_than,
                 newer_than=newer_than,
+                **plan_options,
             )
-            return 0
+            if json_mode:
+                _emit_json(
+                    result_document(
+                        "organize",
+                        ok=organized.ok,
+                        dry_run=args.dry_run,
+                        folder=folder,
+                        outcome=organized,
+                    )
+                )
+            return 0 if organized.ok else 1
 
         if args.command == "watch":
-            from .watch import watch_folder
+            from .watch import WatchOptions, watch_folder
 
             return watch_folder(
                 folder,
                 console,
-                rules=rules,
-                recursive=args.recursive,
-                copy=args.copy,
-                by_date=args.by_date,
-                min_size=min_size,
-                exclude=exclude or None,
-                on_conflict=args.on_conflict,
-                quiet=quiet,
+                WatchOptions(
+                    rules=rules,
+                    recursive=args.recursive,
+                    exclude=exclude,
+                    include=include,
+                    min_size=min_size,
+                    use_mime=use_mime,
+                    use_magic=use_magic,
+                    use_smart=use_smart,
+                    symlink=getattr(args, "symlink", False),
+                    copy=args.copy,
+                    by_date=args.by_date,
+                    date_source=args.date_source,
+                    max_depth=max_depth,
+                    older_than=older_than,
+                    newer_than=newer_than,
+                    on_conflict=args.on_conflict,
+                    report=args.report.expanduser().resolve() if args.report else None,
+                    prune_empty=getattr(args, "prune_empty", False),
+                    dry_run=getattr(args, "dry_run", False),
+                    quiet=quiet,
+                    verbose=verbose,
+                    **plan_options,
+                ),
             )
 
         parser.print_help()
@@ -1515,15 +1874,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     except FileNotFoundError as e:
         console.print(f"[red]Error:[/red] {e}")
+        json_failure(str(e))
         return 1
     except ValueError as e:
         console.print(f"[red]Config error:[/red] {e}")
+        json_failure(str(e))
         return 1
     except KeyboardInterrupt:
         console.print("\n[yellow]Interrupted by user.[/yellow]")
+        json_failure("interrupted")
         return 130
     except Exception as e:  # last-resort safety net
         console.print(f"[red]Unexpected error:[/red] {e}")
+        json_failure(str(e))
         return 1
 
 

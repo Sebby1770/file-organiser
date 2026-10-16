@@ -2,15 +2,23 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
-from .history import HistoryError, HistoryManager
-from .scanner import INTERNAL_FILENAMES, format_size, iter_files
+from .safety import SafetyError, reservation_key, resolved_root
+from .scanner import INTERNAL_FILENAMES, iter_files
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .organizer import OrganizeOutcome
+
+SKIP_CASE_ONLY = "case-only rename not supported on this volume"
+SKIP_CASE_ONLY_RESERVED = "case-only rename not supported"
 
 # Tokens in --pattern: {n}, {n:04d}, {name}, {stem}, {ext}, {ext_no_dot}
 # Match longest keywords first (ext_no_dot before ext).
@@ -69,10 +77,14 @@ def plan_renames(
     match: Optional[str] = None,
     recursive: bool = False,
     max_depth: int | None = None,
+    skipped: Optional[List[Tuple[Path, str]]] = None,
 ) -> List[Tuple[Path, Path]]:
     """Plan (src, dest) rename pairs. Does not touch disk beyond scanning.
 
     Exactly one of *pattern* or *slug* should be set (caller validates).
+    Names are reserved case- and Unicode-insensitively, like organise. A
+    rename that only changes letter case is skipped (reason in *skipped*):
+    the transaction engine cannot tell the two names apart.
     """
     files = iter_files(
         folder,
@@ -83,6 +95,7 @@ def plan_renames(
         category_names=None,
         skip_category_folders=False,
         max_depth=max_depth,
+        skipped=skipped,
     )
     # Stable order by path
     files = sorted(files, key=lambda p: str(p).lower())
@@ -91,7 +104,18 @@ def plan_renames(
         files = [p for p in files if fnmatch.fnmatch(p.name, match)]
 
     pairs: List[Tuple[Path, Path]] = []
-    planned_names: set[Path] = set()
+    planned: Set[str] = set()
+    existing: Dict[Path, Set[str]] = {}
+
+    def taken(candidate: Path) -> bool:
+        parent = candidate.parent
+        if parent not in existing:
+            try:
+                existing[parent] = {reservation_key(entry) for entry in parent.iterdir()}
+            except OSError:
+                existing[parent] = set()
+        key = reservation_key(candidate)
+        return key in existing[parent] or key in planned or os.path.lexists(candidate)
 
     for i, src in enumerate(files, start=1):
         if src.name in INTERNAL_FILENAMES:
@@ -110,26 +134,35 @@ def plan_renames(
         dest = src.parent / new_name
         if dest == src:
             continue
+        if reservation_key(dest) == reservation_key(src):
+            same = False
+            try:
+                same = os.path.samefile(src, dest)
+            except OSError:
+                same = False
+            if skipped is not None:
+                skipped.append((src, SKIP_CASE_ONLY if same else SKIP_CASE_ONLY_RESERVED))
+            continue
 
-        # Collision avoidance among planned + existing
-        if dest.exists() or dest in planned_names:
+        # Collision avoidance among planned + existing names
+        if taken(dest):
             stem = Path(new_name).stem
             suffix = Path(new_name).suffix
             counter = 1
             while True:
                 candidate = src.parent / f"{stem}_{counter}{suffix}"
-                if not candidate.exists() and candidate not in planned_names:
+                if not taken(candidate):
                     dest = candidate
                     break
                 counter += 1
 
-        planned_names.add(dest)
+        planned.add(reservation_key(dest))
         pairs.append((src, dest))
 
     return pairs
 
 
-def rename_files(
+def rename_outcome(
     folder: Path,
     console: Console,
     *,
@@ -140,23 +173,31 @@ def rename_files(
     recursive: bool = False,
     max_depth: int | None = None,
     quiet: bool = False,
-) -> int:
-    """Bulk rename files. Dry-run by default; *apply* executes.
+    force: bool = False,
+) -> "OrganizeOutcome":
+    """Bulk rename as one journalled transaction. Dry-run unless *apply*.
 
-    Records renames in history (mode=``rename``) when applied so undo can reverse.
-    Returns number of renames planned/performed.
+    Renames go through the same engine as organise: the folder lock,
+    fingerprints, no-overwrite moves, rollback and the crash journal. The
+    history entry has origin ``rename``, so ``undo`` reverses it.
     """
-    if not folder.exists() or not folder.is_dir():
-        console.print(f"[red]Error:[/red] '{folder}' is not a valid directory.")
-        return 0
+    from .organizer import OrganizeOutcome, summarize_skips
+    from .transaction import PlanError, build_plan, execute_plan
 
+    if not folder.exists() or not folder.is_dir():
+        message = f"'{folder}' is not a valid directory."
+        console.print(f"[red]Error:[/red] {escape(message)}")
+        return OrganizeOutcome(ok=False, message=message, mode="rename")
     if not pattern and not slug:
         console.print("[red]Error:[/red] provide --pattern or --slug.")
-        return 0
+        return OrganizeOutcome(ok=False, message="provide --pattern or --slug", mode="rename")
     if pattern and slug:
         console.print("[red]Error:[/red] use either --pattern or --slug, not both.")
-        return 0
+        return OrganizeOutcome(
+            ok=False, message="use either --pattern or --slug, not both", mode="rename"
+        )
 
+    skipped: List[Tuple[Path, str]] = []
     pairs = plan_renames(
         folder,
         pattern=pattern,
@@ -164,72 +205,88 @@ def rename_files(
         match=match,
         recursive=recursive,
         max_depth=max_depth,
+        skipped=skipped,
     )
+    rows = [(src, dest, "Renamed") for src, dest in pairs]
+    outcome = OrganizeOutcome(
+        ok=False,
+        skipped=skipped,
+        skip_summary=summarize_skips(skipped),
+        mode="rename",
+        rows=rows,
+    )
+    if skipped and not quiet:
+        for path, reason in skipped:
+            console.print(f"  [dim]skipped[/dim] {escape(path.name)}: {escape(reason)}")
 
     if not pairs:
-        console.print(f"[yellow]No files to rename in[/yellow] {folder}")
-        return 0
+        console.print(f"[yellow]No files to rename in[/yellow] {escape(str(folder))}")
+        outcome.ok = True
+        outcome.message = "nothing to rename"
+        return outcome
 
     table = Table(
-        title=f"{'Rename (apply)' if apply else 'Rename (dry-run)'}: {folder}",
+        title=f"{'Rename (apply)' if apply else 'Rename (dry-run)'}: {escape(str(folder))}",
         header_style="bold cyan",
     )
     table.add_column("From", style="white")
     table.add_column("To", style="green")
-
     for src, dest in pairs:
         try:
             rel_src = str(src.relative_to(folder))
             rel_dest = str(dest.relative_to(folder))
         except ValueError:
             rel_src, rel_dest = str(src), str(dest)
-        table.add_row(rel_src, rel_dest)
+        table.add_row(escape(rel_src), escape(rel_dest))
+    if not quiet:
+        console.print(table)
 
-    console.print(table)
+    try:
+        root = resolved_root(folder)
+        document = build_plan(root, rows, mode="move", content_hash=False)
+    except (PlanError, SafetyError, OSError, ValueError) as exc:
+        outcome.message = str(exc)
+        console.print(f"[red]Rename refused:[/red] {escape(str(exc))}")
+        return outcome
 
-    if not apply:
-        if not quiet:
+    result = execute_plan(document, dry_run=not apply, force=force, origin="rename")
+    outcome.result = result
+    outcome.ok = result.ok
+    if not result.ok:
+        outcome.message = result.errors[0] if result.errors else "rename refused"
+        label = "Rename rolled back" if result.rolled_back else "Rename refused"
+        console.print(f"[red]{label}:[/red]")
+        for err in result.errors:
+            console.print(f"  [red]•[/red] {escape(err)}")
+        return outcome
+    if not quiet:
+        if apply:
+            console.print(
+                f"[green]✓[/green] Renamed {result.completed} file(s) "
+                f"(transaction [dim]{result.transaction_id[:8]}[/dim]). "
+                f"Run [bold]undo[/bold] to revert."
+            )
+        else:
             console.print(
                 f"[yellow]Dry run:[/yellow] would rename {len(pairs)} file(s). "
                 f"Re-run with [bold]--apply[/bold] to execute."
             )
-        return len(pairs)
+    return outcome
 
-    try:
-        # Never rename files that undo could not then record.
-        HistoryManager(folder).check_readable()
-    except HistoryError as exc:
-        console.print(f"[red]Rename refused:[/red] {exc}")
+
+def rename_files(
+    folder: Path,
+    console: Console,
+    **options: object,
+) -> int:
+    """Bulk rename files. Dry-run by default; *apply* executes.
+
+    Accepts the keyword options of :func:`rename_outcome`. Returns the
+    number of renames planned (dry run) or performed.
+    """
+    outcome = rename_outcome(folder, console, **options)  # type: ignore[arg-type]
+    if not outcome.ok:
         return 0
-
-    history_moves: List[Tuple[Path, Path]] = []
-    errors: List[str] = []
-    success = 0
-
-    for src, dest in pairs:
-        try:
-            if not src.exists():
-                errors.append(f"Missing: {src}")
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            src.rename(dest)
-            # History: (current, original) for undo
-            history_moves.append((dest, src))
-            success += 1
-        except OSError as e:
-            errors.append(f"{src.name}: {e}")
-
-    if history_moves:
-        HistoryManager(folder).save(history_moves, mode="rename")
-
-    if not quiet:
-        console.print(
-            f"[green]✓[/green] Renamed {success} file(s). "
-            f"Run [bold]undo[/bold] to revert."
-        )
-    if errors and not quiet:
-        console.print(f"[red]Encountered {len(errors)} error(s):[/red]")
-        for err in errors:
-            console.print(f"  [red]•[/red] {err}")
-
-    return success
+    if outcome.result is not None and outcome.result.dry_run:
+        return len(outcome.rows)
+    return outcome.completed

@@ -400,3 +400,30 @@ def test_desktop_audit_route_is_read_only(tmp_path: Path):
     for child in outside.iterdir():
         child.unlink()
     outside.rmdir()
+
+
+def test_audit_save_honours_duplicates_and_max_files(tmp_path: Path, capsys):
+    box, config = _tidy_box(tmp_path)
+    (box / "notes copy.txt").write_text("notes", encoding="utf-8")
+    (box / "zeta.txt").write_text("zeta", encoding="utf-8")
+    # A tidy plan saved elsewhere and then downloaded into this folder.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.txt").write_text("a", encoding="utf-8")
+    write_tidy_plan(elsewhere, {"Documents": [".txt"]}, box / "downloaded-plan.json")
+
+    saved = tmp_path / "plan.json"
+    args = ["audit", str(box), "--config", str(config), "--save", str(saved)]
+    assert main(args + ["--duplicates", "skip", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    sources = sorted(Path(row["source"]).name for row in read_plan(saved)["files"])
+    # "notes copy.txt" sorts first and is kept; "notes.txt" is its copy.
+    assert sources == ["notes copy.txt", "photo.png", "zeta.txt"]
+    assert report["plan"]["skip_summary"]["duplicate (left in place)"] == 1
+    assert report["plan"]["skip_summary"]["File Organiser plan"] == 1
+
+    assert main(args + ["--max-files", "2"]) == 0
+    assert "Planned 2 of 4 files; run again to continue." in capsys.readouterr().out
+    on_disk = read_plan(saved)
+    assert on_disk["count"] == 2 and on_disk["truncated"] == {"limit": 2, "total": 4}
+    prepare_plan(on_disk)
