@@ -91,6 +91,61 @@ Dry-run is the default for destructive CLI workflows. CLI flags can expose actio
 
 The CLI never deletes a file permanently. `clean --apply` and `duplicates --delete-dupes` move items to the operating-system Trash, one at a time. If the Trash is unavailable or refuses an item, that item stays where it is, the problem is listed, and the command exits with status 1. `clean` never treats marker files such as `__init__.py`, `.gitkeep` or `*.lock` as junk, never reaches inside a project folder (one with `.git`, `pyproject.toml`, `package.json` and similar) or an app bundle or library (`.app`, `.photoslibrary` and similar), and refuses your home folder or a drive root unless you pass `--i-mean-it`. `duplicates` hashes each extra copy, and the copy it keeps, again just before moving anything, and skips a file that changed.
 
+### What organise leaves alone
+
+`organize`, `preview`, `plan`, `watch` and `audit --save` never plan these, and
+say why in a **Skipped** table (`preview`, `organize --dry-run`) or in the
+plan's `skip_summary`:
+
+- in-progress downloads and lock files (`*.crdownload`, `*.part`, `*.partial`,
+  `*.download`, `*.opdownload`, `*.!ut`, `*.aria2`, `*.tmp`, `~$*`,
+  `.~lock.*#`), and a zero-byte file next to a `.part`, `.crdownload` or
+  `.download` file of the same name;
+- app bundles and libraries (`.app`, `.photoslibrary` and similar) and
+  protected folders: a recursive scan never goes inside them;
+- project folders (`.git`, `pyproject.toml`, `package.json` and similar),
+  unless you pass `--include-projects`;
+- File Organiser's own plan files, such as a `tidy-plan.json` you downloaded.
+
+Options that shape the plan:
+
+```bash
+file-organiser organize ~/Downloads --settle 2m          # skip files changed in the last 2 minutes
+file-organiser organize ~/Inbox -r --keep-structure      # Documents/<subfolder>/<name>
+file-organiser organize ~/Downloads --duplicates skip    # leave identical copies where they are
+file-organiser organize ~/Downloads --max-files 200      # a fixed first batch; run again to continue
+file-organiser organize ~/Inbox -r --prune-empty --apply # remove only the folders this move emptied
+```
+
+`--duplicates skip` hashes only files whose size matches another planned file
+or a file already in the destination folder. It never deletes anything; use
+`duplicates --delete-dupes` to send copies to the Trash. `--keep-structure`
+needs `-r`.
+
+`watch` accepts the same options and applies all of them (4.x ignored most,
+and `watch --symlink` moved files). It organises once the folder has been quiet
+for a moment, waits 2 minutes before filing a file that is still changing
+(`--settle`), and looks again when that time is up. `watch --dry-run` prints
+each plan and moves nothing.
+
+### History, exit codes and JSON
+
+```bash
+file-organiser history ~/Downloads          # newest first; `undo --list` is the same
+file-organiser history ~/Downloads --json --limit 5
+```
+
+`history` lists each transaction with its id, time, origin (`organize`,
+`apply`, `rename` and so on), mode, file count, size and status, including an
+*interrupted* run, and says whether the latest one can be undone right now.
+`rename` runs through the same journalled engine as organise, so a rename is
+recorded, can be undone, and never overwrites a file.
+
+`organize`, `apply`, `undo` and `rename` exit 1 for a folder that does not
+exist, a refusal, undo conflicts or a rollback, and 0 on success or when there
+is nothing to do. With `--json`, those commands and `history` print exactly one
+`file-organiser/result` document on stdout and nothing else.
+
 ## Safe transaction workflow
 
 Organising is now a validated transaction. A normal `organize` command is a

@@ -16,9 +16,31 @@
 - `duplicates --delete-dupes` always uses the Trash. 4.x deleted permanently by default and fell back to permanent deletion when the Trash was missing. Each extra and its keeper are re-hashed right before the move; a changed file is skipped. If the Trash is unavailable or refuses a file, nothing more is moved and the command exits 1. `--trash` is kept as a no-op. Empty files are no longer reported as duplicates of each other, so two `__init__.py` files are never trashed as copies.
 - `doctor` adds journal, lock and history rows, and exits 1 for an unreadable history or a pending interrupted transaction.
 
+### Organising that leaves your work alone
+
+- Organising never plans in-progress downloads or lock files (`*.crdownload`, `*.part`, `*.partial`, `*.download`, `*.opdownload`, `*.!ut`, `*.aria2`, `*.tmp`, `~$*`, `.~lock.*#`), a zero-byte placeholder next to one, or File Organiser's own plan files. A `tidy-plan.json` downloaded into Downloads is no longer planned as a move.
+- A recursive scan never enters an app bundle, a library or a protected folder, and enters a project folder (`.git`, `pyproject.toml`, `package.json`, ...) only with `--include-projects`. `duplicates` also never looks inside bundles and libraries, so `--delete-dupes` cannot split one.
+- `preview` and `organize --dry-run` print a Skipped table (reason, count, examples). Plans record `skip_summary` and, when cut short, `truncated`.
+- New options for `organize`, `preview`, `plan` and `watch`: `--settle AGE`, `--include-projects`, `--keep-structure`, `--duplicates {keep,skip}` (skip leaves identical copies in place and never deletes) and `--max-files N`. `audit --save` accepts `--duplicates` and `--max-files`.
+- `--prune-empty` removes only the source folders that move emptied. 4.x removed every empty folder under the target.
+
+### Watch
+
+- `watch` applies every option it accepts. 4.x ignored most of them, and `watch --symlink` moved files instead of linking them.
+- A burst of changes is organised once the folder is quiet, and a change that arrives during a run gets its own run instead of being dropped. Files changed in the last 2 minutes (`--settle`) wait, and are looked at again when that time is up; polling mode revisits them too.
+- `watch --dry-run` prints each burst's plan and moves nothing. A missing folder exits 1 in polling mode as well. Ctrl-C exits 130; with native events it first lets a run in progress finish.
+
+### Rename, history and the CLI contract
+
+- `rename` runs through the journalled transaction engine: the folder lock, fingerprints, no-overwrite moves, rollback and crash recovery. Names are reserved case-insensitively, and a rename that only changes letter case is skipped with a reason. `rename --apply` exits 1 on a refusal, and `rename` accepts `--i-mean-it`.
+- New `file-organiser history PATH [--json] [--limit N]` lists transactions newest first with origin, mode, size and status, and whether the latest can be undone. `undo --list` shows the same table.
+- `organize`, `apply`, `undo` and `rename` exit 1 for an invalid folder, a refusal, undo conflicts or a rollback, and 0 on success or nothing to do. `organize` used to exit 0 after a rollback, and `undo` exited 1 when there was no history.
+- `--json` on `organize`, `apply`, `undo`, `rename` and `history` prints one `file-organiser/result` document on stdout and nothing else.
+
 ### Fixes
 
 - `organize --interactive` crashed with a TypeError before asking anything.
+- The "install watchdog" hint printed `pip install file-organiser` without `[watch]`.
 - The duplicates progress line read "Deleteing".
 
 ## 4.6.0 — loose-file sizes
