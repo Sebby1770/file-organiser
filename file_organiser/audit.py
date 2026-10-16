@@ -126,18 +126,30 @@ def grade_for(score: int) -> str:
     return "Cluttered"
 
 
-def tidy_preview(folder: Path, rules: dict[str, list[str]]) -> list[dict[str, Any]]:
+def tidy_preview(
+    folder: Path,
+    rules: dict[str, list[str]],
+    *,
+    duplicates: str = "keep",
+    max_files: int | None = None,
+    info: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Dry-run moves for loose files that already match a category.
 
     Only the folder root is considered. Nothing is created or moved.
-    ``Other`` stays where it is.
+    ``Other`` stays where it is. In-progress downloads and File Organiser
+    plan files are never listed. ``duplicates="skip"`` leaves identical
+    copies in place and ``max_files`` keeps the first N moves; *info*, when
+    given, receives ``skip_summary`` and (if cut short) ``truncated``.
     """
-    from .organizer import plan_moves
+    from .organizer import plan_moves_detailed
 
     root = folder.expanduser().resolve()
-    pairs, _skips = plan_moves(root, rules, max_depth=0, on_conflict="rename")
+    plan = plan_moves_detailed(
+        root, rules, max_depth=0, on_conflict="rename", duplicates=duplicates  # type: ignore[arg-type]
+    )
     moves: list[dict[str, Any]] = []
-    for src, dest in pairs:
+    for src, dest, _category in plan.rows:
         try:
             if src.parent.resolve() != root:
                 continue
@@ -156,6 +168,12 @@ def tidy_preview(folder: Path, rules: dict[str, list[str]]) -> list[dict[str, An
                 "category": category,
             }
         )
+    if info is not None:
+        info["skip_summary"] = plan.skip_summary
+    if max_files is not None and len(moves) > max_files:
+        if info is not None:
+            info["truncated"] = {"limit": int(max_files), "total": len(moves)}
+        moves = moves[: max(0, int(max_files))]
     return moves
 
 
@@ -203,18 +221,32 @@ def write_tidy_plan(
     moves: list[dict[str, Any]] | None = None,
     *,
     content_hash: bool = True,
+    duplicates: str = "keep",
+    max_files: int | None = None,
+    info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write :func:`tidy_plan` atomically. The folder is left unchanged.
 
     Saved plans use SHA-256 fingerprints by default, like ``file-organiser plan``.
+    *info* (from :func:`tidy_preview`) adds ``skip_summary`` / ``truncated``.
     """
     from .transaction import PlanError, write_plan
 
     target = path.expanduser().resolve()
-    chosen = tidy_preview(folder, rules) if moves is None else moves
+    info = {} if info is None else info
+    if moves is None:
+        chosen = tidy_preview(
+            folder, rules, duplicates=duplicates, max_files=max_files, info=info
+        )
+    else:
+        chosen = moves
     plan = tidy_plan(
         folder, rules, without_plan_file(chosen, target), content_hash=content_hash
     )
+    if "skip_summary" in info:
+        plan["skip_summary"] = dict(info["skip_summary"])
+    if info.get("truncated"):
+        plan["truncated"] = dict(info["truncated"])
     if any(Path(row["destination"]) == target for row in plan["files"]):
         raise PlanError(f"the plan file would take the place of a planned move: {target}")
     write_plan(target, plan)

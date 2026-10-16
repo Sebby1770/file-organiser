@@ -7,15 +7,43 @@ import re
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, Iterable, List, Sequence, Set
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from .history import HISTORY_FILENAME
 from .rules import category_for_path
-from .safety import reservation_key
+from .safety import is_package_dir, is_project_root, reservation_key
 
 # Internal metadata files that must never be organized / hashed as user content.
 HASH_CACHE_FILENAME = ".organizer_hash_cache.json"
 INTERNAL_FILENAMES: Set[str] = {HISTORY_FILENAME, HASH_CACHE_FILENAME}
+
+# Partial downloads and editor/office lock files: never organise these, the
+# app writing them still has them open.
+IN_PROGRESS_PATTERNS = (
+    "*.crdownload",
+    "*.part",
+    "*.partial",
+    "*.download",
+    "*.opdownload",
+    "*.!ut",
+    "*.aria2",
+    "*.tmp",
+    "~$*",
+    ".~lock.*#",
+)
+# A zero-byte file next to one of these is a browser's placeholder.
+_PLACEHOLDER_SUFFIXES = (".part", ".crdownload", ".download")
+_PLAN_MARKER = re.compile(rb'"schema"\s*:\s*"file-organiser/plan"')
+
+# Reasons recorded in ``skipped`` by :func:`iter_files`.
+SKIP_IN_PROGRESS = "in-progress download"
+SKIP_PACKAGE = "kept together: app bundle or library"
+SKIP_PROJECT = "kept together: project folder"
+SKIP_PROTECTED = "protected"
+SKIP_PLAN_FILE = "File Organiser plan"
+SETTLE_PREFIX = "changed in the last "
+
+SkipList = List[Tuple[Path, str]]
 
 # Size units for --min-size (e.g. 1K, 10M, 1.5G)
 _SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KkMmGgTtBb]?)\s*$")
@@ -39,6 +67,66 @@ def parse_duration(value: str) -> float:
     if not match:
         raise ValueError(f"Invalid duration: {value!r} (examples: 30s, 15m, 2h, 7d)")
     return float(match.group(1)) * _DURATION_UNITS[match.group(2).lower()]
+
+
+def format_duration(seconds: float) -> str:
+    """Short form of a duration in seconds: ``45s``, ``2m``, ``1.5h``, ``3d``."""
+    seconds = max(0.0, float(seconds))
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if seconds >= size:
+            value = seconds / size
+            text = f"{value:.1f}".rstrip("0").rstrip(".")
+            return f"{text}{unit}"
+    return f"{seconds:.0f}s"
+
+
+def settle_reason(settle: float) -> str:
+    return f"{SETTLE_PREFIX}{format_duration(settle)}; may still be writing"
+
+
+def is_in_progress(path: Path) -> bool:
+    """True for a partial download, a lock file, or a download placeholder."""
+    name = path.name.lower()
+    if any(fnmatch.fnmatchcase(name, pattern) for pattern in IN_PROGRESS_PATTERNS):
+        return True
+    try:
+        if path.lstat().st_size != 0:
+            return False
+    except OSError:
+        return False
+    return any(
+        os.path.lexists(path.with_name(path.name + suffix))
+        for suffix in _PLACEHOLDER_SUFFIXES
+    )
+
+
+def is_plan_file(path: Path) -> bool:
+    """True for a JSON plan written by File Organiser (``plan``, ``audit --save``)."""
+    if path.suffix.lower() != ".json":
+        return False
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return False
+    return bool(_PLAN_MARKER.search(head))
+
+
+def kept_dir_reason(path: Path, *, include_projects: bool = False) -> Optional[str]:
+    """Why a recursive scan must not enter *path*, or ``None``."""
+    from .advise import PROTECTED_PARTS, PROTECTED_SUFFIXES
+
+    name = path.name
+    if name.lower().endswith(".download"):
+        # Safari keeps an unfinished download in a "<name>.download" folder.
+        return SKIP_IN_PROGRESS
+    if is_package_dir(path):
+        return SKIP_PACKAGE
+    if name in PROTECTED_PARTS or name.lower().endswith(PROTECTED_SUFFIXES):
+        return SKIP_PROTECTED
+    if not include_projects and is_project_root(path):
+        return SKIP_PROJECT
+    return None
 
 
 def parse_size(value: str) -> int:
@@ -152,6 +240,10 @@ def iter_files(
     category_names: Iterable[str] | None = None,
     skip_category_folders: bool = True,
     max_depth: int | None = None,
+    settle: float = 0,
+    include_projects: bool = False,
+    skipped: Optional[SkipList] = None,
+    guards: bool = True,
 ) -> List[Path]:
     """Collect files to organize under *folder*.
 
@@ -166,11 +258,21 @@ def iter_files(
       same as non-recursive; ``None`` = unlimited).
     - Results are sorted by case-folded relative path, so collision numbering
       such as ``name (1)`` comes out the same in a preview and in the apply.
+    - With *guards* (the default), in-progress downloads, lock files and
+      File Organiser plan files are skipped, and a recursive walk never
+      enters an app bundle, library, protected folder or (unless
+      *include_projects*) a project folder. Files modified within *settle*
+      seconds are skipped too. Each of these is appended to *skipped* as
+      ``(path, reason)`` when a list is given.
     """
     exclude = list(exclude or [])
     include = list(include or [])
     categories: Set[str] = set(category_names or [])
     results: List[Path] = []
+
+    def skip(path: Path, reason: str) -> None:
+        if skipped is not None:
+            skipped.append((path, reason))
 
     # max_depth 0 is equivalent to non-recursive top-level only
     if max_depth is not None and max_depth <= 0:
@@ -187,6 +289,14 @@ def iter_files(
             return
         if not matches_include(path, folder, include):
             return
+        if skip_category_folders and categories and _is_under_category(path, folder, categories):
+            return
+        if max_depth is not None and recursive:
+            if _depth_from_root(path, folder) > max_depth:
+                return
+        if guards and is_in_progress(path):
+            skip(path, SKIP_IN_PROGRESS)
+            return
         try:
             st = path.stat()
         except OSError:
@@ -198,11 +308,12 @@ def iter_files(
             return
         if newer_than is not None and (now - st.st_mtime) > newer_than:
             return
-        if skip_category_folders and categories and _is_under_category(path, folder, categories):
+        if guards and is_plan_file(path):
+            skip(path, SKIP_PLAN_FILE)
             return
-        if max_depth is not None and recursive:
-            if _depth_from_root(path, folder) > max_depth:
-                return
+        if guards and settle > 0 and (now - st.st_mtime) < settle:
+            skip(path, settle_reason(settle))
+            return
         results.append(path)
 
     if not recursive:
@@ -249,6 +360,11 @@ def iter_files(
             # still be within max_depth.
             if max_depth is not None and (dir_depth + 1) > max_depth:
                 continue
+            if guards:
+                reason = kept_dir_reason(child, include_projects=include_projects)
+                if reason:
+                    skip(child, reason)
+                    continue
             keep_dirs.append(d)
         dirnames[:] = keep_dirs
 
@@ -258,15 +374,17 @@ def iter_files(
     return _sorted_for_planning(results, folder)
 
 
-def _sorted_for_planning(paths: List[Path], folder: Path) -> List[Path]:
-    def key(path: Path) -> tuple:
-        try:
-            rel = path.relative_to(folder).as_posix()
-        except ValueError:
-            rel = path.as_posix()
-        return (reservation_key(rel), rel)
+def planning_key(path: Path, folder: Path) -> tuple:
+    """Deterministic order for planning: case-folded relative path."""
+    try:
+        rel = path.relative_to(folder).as_posix()
+    except ValueError:
+        rel = path.as_posix()
+    return (reservation_key(rel), rel)
 
-    return sorted(paths, key=key)
+
+def _sorted_for_planning(paths: List[Path], folder: Path) -> List[Path]:
+    return sorted(paths, key=lambda path: planning_key(path, folder))
 
 
 def scan_folder(
@@ -283,8 +401,14 @@ def scan_folder(
     use_magic: bool = False,
     use_smart: bool = False,
     max_depth: int | None = None,
+    settle: float = 0,
+    include_projects: bool = False,
+    skipped: Optional[SkipList] = None,
 ) -> Dict[str, List[Path]]:
-    """Group scannable files by target category."""
+    """Group scannable files by target category.
+
+    Skipped files and folders, with the reason, are appended to *skipped*.
+    """
     category_names = set(rules.keys()) | {"Other"}
     files = iter_files(
         folder,
@@ -297,6 +421,9 @@ def scan_folder(
         category_names=category_names,
         skip_category_folders=True,
         max_depth=max_depth,
+        settle=settle,
+        include_projects=include_projects,
+        skipped=skipped,
     )
     grouped: Dict[str, List[Path]] = defaultdict(list)
     for path in files:

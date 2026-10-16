@@ -40,6 +40,7 @@ def benchmark_folder(
         category_names=None,
         skip_category_folders=False,
         max_depth=max_depth,
+        guards=False,
     )
     t_scan = time.perf_counter() - t0
 

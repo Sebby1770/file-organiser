@@ -811,7 +811,9 @@ def execute_plan(
             ]
             history.save(
                 moves,
-                mode=prepared.mode,
+                # A rename is a move within one folder; undo treats both alike,
+                # and the history keeps showing it as a rename.
+                mode="rename" if origin == "rename" and prepared.mode == "move" else prepared.mode,
                 transaction_id=transaction_id,
                 operations=history_operations,
                 summary={

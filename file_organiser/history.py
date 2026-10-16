@@ -98,6 +98,31 @@ def _parse_stack(raw: Any) -> List[Dict[str, Any]]:
     raise _ShapeError("the history has no stack")
 
 
+def summarize_snapshot(snap: Dict[str, Any], index: int = 0) -> Dict[str, Any]:
+    """One display row for a history snapshot (``index`` 0 = most recent)."""
+    summary = snap.get("summary") if isinstance(snap.get("summary"), dict) else {}
+    mode = str(snap.get("mode", "move"))
+    try:
+        count = int(summary.get("count", len(snap.get("moves", []))))
+        size = int(summary.get("total_bytes") or 0)
+    except (TypeError, ValueError):
+        count, size = len(snap.get("moves", [])), 0
+    return {
+        "index": index,
+        "id": str(snap.get("id") or "legacy"),
+        "timestamp": snap.get("timestamp", "?"),
+        "mode": mode,
+        "count": count,
+        "status": str(snap.get("status") or "applied"),
+        "origin": str(
+            snap.get("origin")
+            or summary.get("origin")
+            or ("rename" if mode == "rename" else "apply")
+        ),
+        "bytes": size,
+    }
+
+
 class HistoryManager:
     """Stores a stack of organize operations per target folder.
 
@@ -253,32 +278,7 @@ class HistoryManager:
     def list_snapshots(self) -> List[Dict[str, Any]]:
         """Return stack summaries for display (newest first)."""
         stack = self.load_stack()
-        result: List[Dict[str, Any]] = []
-        for i, snap in enumerate(reversed(stack)):
-            summary = snap.get("summary") if isinstance(snap.get("summary"), dict) else {}
-            mode = str(snap.get("mode", "move"))
-            try:
-                count = int(summary.get("count", len(snap.get("moves", []))))
-                size = int(summary.get("total_bytes") or 0)
-            except (TypeError, ValueError):
-                count, size = len(snap.get("moves", [])), 0
-            result.append(
-                {
-                    "index": i,  # 0 = most recent
-                    "id": str(snap.get("id") or "legacy"),
-                    "timestamp": snap.get("timestamp", "?"),
-                    "mode": mode,
-                    "count": count,
-                    "status": str(snap.get("status") or "applied"),
-                    "origin": str(
-                        snap.get("origin")
-                        or summary.get("origin")
-                        or ("rename" if mode == "rename" else "apply")
-                    ),
-                    "bytes": size,
-                }
-            )
-        return result
+        return [summarize_snapshot(snap, i) for i, snap in enumerate(reversed(stack))]
 
     def clear(self) -> None:
         """Remove the history file if it exists."""

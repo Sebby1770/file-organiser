@@ -57,7 +57,7 @@ def doctor_folder(folder: Path, console: Console) -> int:
     lock_status, lock_detail = _lock_row(folder)
     table.add_row("lock", lock_status, lock_detail)
 
-    files = list(iter_files(folder, recursive=True, skip_category_folders=False))
+    files = list(iter_files(folder, recursive=True, skip_category_folders=False, guards=False))
     empty = 0
     for path in files:
         try:

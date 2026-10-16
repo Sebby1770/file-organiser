@@ -196,6 +196,9 @@ def find_duplicates(
         category_names=None,
         skip_category_folders=False,
         max_depth=max_depth,
+        # Copies inside projects are still reported, but nothing inside an
+        # app bundle or library is, so --delete-dupes can never split one.
+        include_projects=True,
     )
     # Quick pre-group by size to avoid hashing unique sizes
     by_size: Dict[int, List[Path]] = defaultdict(list)

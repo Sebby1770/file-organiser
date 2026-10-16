@@ -28,6 +28,8 @@ def _index_files(
         category_names=None,
         skip_category_folders=False,
         max_depth=max_depth,
+        # A comparison should see every file, bundle contents included.
+        guards=False,
     )
     index: Dict[str, Path] = {}
     for path in files:
