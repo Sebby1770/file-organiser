@@ -2,21 +2,11 @@
 (() => {
   const id = name => document.getElementById(name);
   const demo = document.body.dataset.mode === 'demo';
-  const schema = 'file-organiser.storage-snapshot.v1';
+  const {History, schema, types, totals} = StorageProject;
   const gib = 1024 ** 3;
-  const types = {
-    Images: 'jpg jpeg png gif bmp svg webp tif tiff ico heic heif raw cr2 cr3 nef arw dng avif',
-    Videos: 'mp4 mov avi mkv flv wmv webm m4v braw r3d mxf mts',
-    Audio: 'mp3 wav flac aac ogg m4a wma aiff',
-    Documents: 'pdf doc docx txt rtf odt md tex pages', Ebooks: 'epub mobi azw azw3 fb2',
-    Spreadsheets: 'xls xlsx csv ods tsv', Presentations: 'ppt pptx odp key',
-    Archives: 'zip tar gz rar 7z bz2 xz iso img', Design: 'psd ai fig sketch xd indd afdesign',
-    Models: 'obj fbx stl glb gltf blend', Code: 'py js ts jsx tsx java c cpp h hpp cs go rs rb php swift kt sh bash html css scss json xml yml yaml',
-    Executables: 'exe msi dmg deb rpm appimage', Fonts: 'ttf otf woff woff2', Other: '',
-  };
   const suffixes = new Map(Object.entries(types).flatMap(([type, list]) => list.split(' ').filter(Boolean).map(ext => [ext, type])));
-  let current = null;
-  let baseline = null;
+  let history = new History();
+  let dirty = false;
   let generation = 0;
   let busy = false;
 
@@ -28,32 +18,8 @@
   }
   const signed = n => n > 0 ? `+${size(n)}` : n < 0 ? `−${size(n)}` : '0 B';
   const date = stamp => new Date(stamp).toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
-  const integer = n => Number.isSafeInteger(n) && n >= 0;
-  const totals = snap => snap.groups.reduce((sum, row) => ({bytes: sum.bytes + row.bytes, files: sum.files + row.files}), {bytes: 0, files: 0});
-
-  function parseSnapshot(value) {
-    const bad = () => { throw new Error('Choose a Storage Review Kit snapshot JSON. Desktop users can create one with “Export storage snapshot”.'); };
-    if (!value || value.schema !== schema || !['browser', 'desktop'].includes(value.source) || !integer(value.errors) || !Array.isArray(value.groups) || value.groups.length > Object.keys(types).length) bad();
-    if (typeof value.captured !== 'string' || !/^\d{4}-\d\d-\d\dT/.test(value.captured) || !Number.isFinite(Date.parse(value.captured))) bad();
-    const seen = new Set();
-    const groups = value.groups.map(row => {
-      if (!row || typeof row.type !== 'string' || !Object.hasOwn(types, row.type) || seen.has(row.type) || !integer(row.bytes) || !integer(row.files) || (!row.files && row.bytes)) bad();
-      seen.add(row.type);
-      return {type: row.type, bytes: row.bytes, files: row.files};
-    });
-    const snap = {schema, source: value.source, captured: new Date(value.captured).toISOString(), errors: value.errors, groups};
-    const sum = totals(snap);
-    if (!integer(sum.bytes) || !integer(sum.files)) bad();
-    return snap;
-  }
-
-  function checkPair(now, before) {
-    if (!before) return;
-    if (now.source !== before.source) throw new Error('Use two desktop snapshots or two browser snapshots so the scan rules match.');
-    if (Date.parse(before.captured) > Date.parse(now.captured)) throw new Error('The baseline is newer than the current snapshot. Choose the earlier scan as your baseline.');
-  }
-
   function render() {
+    const {current, baseline} = history;
     const available = !!current;
     const valid = id('budget').validity.valid;
     const budget = id('budget').valueAsNumber * gib;
@@ -64,14 +30,19 @@
     id('report-kind').textContent = demo ? 'Sample storage review · fictional data' : 'Project storage review';
     id('report-name').textContent = id('project').value.trim() || 'Project handoff';
     id('byline').textContent = id('studio').value.trim() ? `Prepared by ${id('studio').value.trim()}` : '';
-    id('date').textContent = available ? `Scan date · ${date(current.captured)}` : '';
+    const sameDay = baseline && date(current.captured) === date(baseline.captured);
+    const reportDate = stamp => sameDay ? new Date(stamp).toLocaleString() : date(stamp);
+    id('date').textContent = available ? `Scan date · ${reportDate(current.captured)}` : '';
+    id('save-project').disabled = !available || !valid || busy;
+    id('history-panel').hidden = !available;
+    for (const key of ['current-choice', 'baseline-choice', 'milestone-name']) id(key).disabled = busy;
     if (!demo) id('remove-baseline').disabled = !baseline || busy;
     if (!available) return;
     const now = totals(current);
     id('total').textContent = size(now.bytes);
     id('count').textContent = `${now.files.toLocaleString()} files`;
     id('delta').textContent = baseline ? signed(now.bytes - totals(baseline).bytes) : '—';
-    id('baseline-date').textContent = baseline ? `Compared with ${date(baseline.captured)}` : 'No baseline selected';
+    id('baseline-date').textContent = baseline ? `Compared with ${reportDate(baseline.captured)}` : 'No baseline selected';
     id('headroom').textContent = valid && Number.isFinite(budget) ? size(budget - now.bytes) : '—';
     id('budget-caption').textContent = !valid ? 'Enter a valid budget in GiB' : !Number.isFinite(budget) ? 'No budget set' : `${budget >= now.bytes ? 'Remaining in' : 'Over'} ${size(budget)} budget`;
 
@@ -101,19 +72,26 @@
 
   function sample() {
     const film = id('sample').value === 'film';
-    const snap = (stamp, rows) => ({schema, source:'sample', captured: stamp, errors:0, groups: rows.map(([type, gb, files]) => ({type, bytes: gb * gib, files}))});
-    baseline = snap('2026-04-01T12:00:00Z', film ? [['Videos',40,24],['Audio',4,32],['Design',2,7]] : [['Images',80,1250],['Archives',8,3]]);
-    current = snap('2026-04-08T12:00:00Z', film ? [['Videos',60,31],['Audio',5,38],['Design',1,4]] : [['Images',50,780],['Archives',12,4]]);
+    const snap = (stamp, rows) => ({schema, source:'browser', captured: stamp, errors:0, groups: rows.map(([type, gb, files]) => ({type, bytes: gb * gib, files}))});
+    history = new History();
+    const first = history.add(snap('2026-03-25T12:00:00Z', film ? [['Videos',20,12],['Audio',2,12]] : [['Images',40,650]]));
+    first.label = film ? 'Assembly' : 'First selects';
+    const second = history.add(snap('2026-04-01T12:00:00Z', film ? [['Videos',40,24],['Audio',4,32],['Design',2,7]] : [['Images',80,1250],['Archives',8,3]]));
+    second.label = film ? 'Rough cut' : 'Full shoot';
+    const last = history.add(snap('2026-04-08T12:00:00Z', film ? [['Videos',60,31],['Audio',5,38],['Design',1,4]] : [['Images',50,780],['Archives',12,4]]));
+    last.label = film ? 'Final delivery' : 'Edited archive';
+    refreshHistory();
     id('project').value = film ? 'Short film delivery' : 'Spring photo archive';
     id('budget').value = film ? '64' : '80';
     render();
   }
 
   function reset() {
-    generation++; busy = false; current = baseline = null;
+    generation++; busy = false; history = new History(); dirty = false;
+    for (const key of ['project-file', 'folder', 'current-file', 'baseline-file']) id(key).value = '';
     for (const name of ['project','studio','budget']) id(name).value = '';
     id('status').textContent = '';
-    if (demo) { id('sample').value = 'film'; sample(); } else render();
+    if (demo) { id('sample').value = 'film'; sample(); } else { refreshHistory(); render(); }
   }
 
   async function load(input, target) {
@@ -140,21 +118,33 @@
           const row = groups.get(type) || {type, files: 0, bytes: 0};
           row.files++; row.bytes += f.size; groups.set(type, row);
         }
-        snap = parseSnapshot({schema, source:'browser', captured:new Date().toISOString(), errors:0, groups:[...groups.values()]});
+        snap = {schema, source:'browser', captured:new Date().toISOString(), errors:0, groups:[...groups.values()]};
       } else {
+        if (target === 'project') {
+          if (file.size > 2 * 1024 * 1024) throw new Error('Choose a project file under 2 MiB.');
+          const saved = History.open(JSON.parse(await file.text()));
+          if (token !== generation) return;
+          if (!canDiscard()) {
+            id('status').textContent = 'Kept the open project.';
+            return;
+          }
+          history = saved.history;
+          for (const [key, value] of Object.entries(saved.settings)) id(key).value = value ?? '';
+          dirty = false;
+          refreshHistory();
+          id('status').textContent = 'Project opened.';
+          return;
+        }
         if (file.size > 65536) throw new Error('Snapshot is too large. Choose an aggregate storage snapshot under 64 KiB.');
-        snap = parseSnapshot(JSON.parse(await file.text()));
+        snap = JSON.parse(await file.text());
       }
       if (token !== generation) return;
-      if (target === 'baseline') {
-        if (!current) throw new Error('Load a current snapshot first.');
-        checkPair(current, snap); baseline = snap;
-      } else {
-        checkPair(snap, baseline); current = snap;
-      }
+      history.add(snap, target === 'baseline');
+      dirty = true;
+      refreshHistory();
       id('status').textContent = target === 'baseline' ? 'Comparison ready. Check that both snapshots describe the same project.' : 'Current snapshot loaded.';
     } catch (error) {
-      if (token === generation) id('status').textContent = error instanceof SyntaxError ? 'That file is not valid snapshot JSON.' : error.message;
+      if (token === generation) id('status').textContent = error instanceof SyntaxError ? 'That file is not valid JSON.' : error.message;
     } finally {
       if (token === generation) { input.value = ''; busy = false; render(); }
     }
@@ -165,8 +155,64 @@
     const link = document.createElement('a'); link.href = url; link.download = name;
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  for (const name of ['project','studio','budget']) id(name).oninput = render;
-  id('reset').onclick = reset;
+  function canDiscard() {
+    return !dirty || window.confirm('Discard unsaved project changes?');
+  }
+
+  function refreshHistory() {
+    const {current, baseline, entries} = history;
+    if (!current) return;
+    const newest = entries.slice().reverse();
+    const stamp = s => new Date(s.captured).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+    const option = entry => new Option(
+      [entry.label, stamp(entry.snapshot), size(totals(entry.snapshot).bytes)].filter(Boolean).join(' · '), entry.snapshot.captured
+    );
+    id('current-choice').replaceChildren(...newest.map(option));
+    id('current-choice').value = current.captured;
+    const previous = newest.filter(entry => entry.snapshot.captured < current.captured);
+    id('baseline-choice').replaceChildren(new Option('No comparison', ''), ...previous.map(option));
+    id('baseline-choice').value = baseline?.captured || '';
+    id('milestone-name').value = history.find(current.captured).label;
+    id('history-count').textContent = entries.length === 1 ? '1 milestone' : `${entries.length} milestones`;
+    const peak = Math.max(1, ...entries.map(entry => totals(entry.snapshot).bytes));
+    id('timeline').replaceChildren(...entries.map(entry => {
+      const bytes = totals(entry.snapshot).bytes;
+      const item = document.createElement('li');
+      const text = document.createElement('span');
+      text.textContent = entry.label || date(entry.snapshot.captured);
+      text.title = stamp(entry.snapshot);
+      const bar = document.createElement('meter');
+      bar.max = peak;
+      bar.value = bytes;
+      bar.setAttribute('aria-label', text.textContent);
+      const total = document.createElement('span');
+      total.textContent = size(bytes);
+      item.append(text, bar, total);
+      return item;
+    }));
+  }
+
+  for (const name of ['project','studio','budget']) id(name).oninput = () => {
+    dirty = !demo && !!history.current;
+    render();
+  };
+  id('current-choice').onchange = event => {
+    history.select(event.target.value);
+    dirty = !demo;
+    refreshHistory();
+    render();
+  };
+  id('baseline-choice').onchange = event => {
+    history.compare(event.target.value || null);
+    dirty = !demo;
+    render();
+  };
+  id('milestone-name').oninput = event => {
+    history.find(history.current.captured).label = event.target.value;
+    dirty = !demo;
+  };
+  id('milestone-name').onchange = refreshHistory;
+  id('reset').onclick = () => { if (canDiscard()) reset(); };
   id('print').onclick = () => window.print();
   id('download').onclick = () => {
     const report = id('report').cloneNode(true);
@@ -186,8 +232,20 @@
   } else {
     id('inputs').hidden = false; id('samples').hidden = true; id('snapshot').hidden = false;
     for (const name of ['folder','current-file','baseline-file']) id(name).onchange = () => load(id(name), name === 'baseline-file' ? 'baseline' : 'current');
-    id('remove-baseline').onclick = () => { baseline = null; id('status').textContent = 'Baseline cleared.'; render(); };
-    id('snapshot').onclick = () => download('storage-snapshot.json', JSON.stringify(current, null, 2), 'application/json');
+    id('project-file').onchange = () => load(id('project-file'), 'project');
+    id('save-project').onclick = () => {
+      const budget = id('budget').valueAsNumber;
+      const settings = {project: id('project').value, studio: id('studio').value, budget: Number.isFinite(budget) ? budget : null};
+      const slug = settings.project.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+      download(slug ? `storage-project-${slug}.json` : 'storage-project.json', JSON.stringify(history.serialize(settings), null, 2), 'application/json');
+      dirty = false;
+      id('status').textContent = 'Project downloaded. Open this file to continue later.';
+    };
+    window.addEventListener('beforeunload', event => {
+      if (dirty) { event.preventDefault(); event.returnValue = true; }
+    });
+    id('remove-baseline').onclick = () => { history.compare(null); dirty = true; refreshHistory(); id('status').textContent = 'Baseline cleared.'; render(); };
+    id('snapshot').onclick = () => download('storage-snapshot.json', JSON.stringify(history.current, null, 2), 'application/json');
   }
   reset();
 })();

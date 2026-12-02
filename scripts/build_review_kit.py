@@ -13,12 +13,12 @@ VIEW = ROOT / "docs" / "review-kit"
 
 
 def example(day, images, videos):
-    return json.dumps({
+    return {
         "schema": "file-organiser.storage-snapshot.v1", "source": "browser",
-        "captured": f"2026-04-{day:02d}T12:00:00Z", "errors": 0,
+        "captured": f"2026-04-{day:02d}T12:00:00.000Z", "errors": 0,
         "groups": [{"type": "Images", "bytes": images * 1024**3, "files": images * 12},
                    {"type": "Videos", "bytes": videos * 1024**3, "files": videos}],
-    }, indent=2) + "\n"
+    }
 
 
 def build(destination):
@@ -29,7 +29,7 @@ def build(destination):
         end = template.index(closing, start) + len(closing)
         template = template[:start] + template[end:]
     css = (VIEW / "review.css").read_text(encoding="utf-8")
-    js = (VIEW / "review.js").read_text(encoding="utf-8")
+    js = "\n".join((VIEW / name).read_text(encoding="utf-8") for name in ("project.js", "review.js"))
     script_hash = base64.b64encode(hashlib.sha256(js.encode()).digest()).decode()
     policy = (f"default-src 'none'; script-src 'sha256-{script_hash}'; style-src 'unsafe-inline'; "
               "img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'")
@@ -37,12 +37,24 @@ def build(destination):
             .replace('data-mode="demo"', 'data-mode="offline"')
             .replace('<link rel="stylesheet" href="review.css">', f"<style>{css}</style>")
             .replace('<script src="offer.js"></script>', '')
+            .replace('<script src="project.js"></script>', '')
             .replace('<script src="review.js"></script>', f"<script>{js}</script>"))
+    baseline = example(1, 16, 48)
+    current = example(8, 12, 60)
+    latest = example(15, 10, 68)
+    project = {
+        "schema": "file-organiser.storage-project.v1",
+        "project": "Example film delivery", "studio": "Example studio", "budget": 80,
+        "milestones": [{"label": label, "snapshot": snapshot} for label, snapshot in
+                       [("Assembly", baseline), ("Rough cut", current), ("Final delivery", latest)]],
+        "current": latest["captured"], "baseline": baseline["captured"],
+    }
     entries = {
         "Storage Review Kit.html": page, "START HERE.md": (ROOT / "review-kit/START-HERE.md").read_text(encoding="utf-8"),
         "LICENSE.txt": (ROOT / "LICENSE").read_text(encoding="utf-8"),
-        "Examples/01-baseline.json": example(1, 16, 48),
-        "Examples/02-current.json": example(8, 12, 60),
+        "Examples/01-baseline.json": json.dumps(baseline, indent=2),
+        "Examples/02-current.json": json.dumps(current, indent=2),
+        "Examples/Film project.json": json.dumps(project, indent=2),
     }
     destination.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=destination.parent, delete=False) as tmp:

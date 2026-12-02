@@ -33,7 +33,12 @@ def test_delivery_contains_offline_tool_and_reproducible_worked_example(tmp_path
         html = archive.read("Storage Review Kit.html").decode()
         assert 'data-mode="offline"' in html and "connect-src 'none'" in html
         assert "<script src=" not in html and 'id="offer"' not in html
-        before, after = [json.loads(archive.read(name)) for name in sorted(archive.namelist()) if name.endswith(".json")]
+        before, after = [json.loads(archive.read(name)) for name in ("Examples/01-baseline.json", "Examples/02-current.json")]
+        project = json.loads(archive.read("Examples/Film project.json"))
+        milestones = project["milestones"]
+        assert [entry["snapshot"] for entry in milestones[:2]] == [before, after]
+        assert project["current"] == milestones[-1]["snapshot"]["captured"]
+        assert project["baseline"] == before["captured"]
         for sample in (before, after):
             assert sample["source"] == "browser"
         def total(sample):

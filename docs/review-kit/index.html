@@ -36,6 +36,7 @@
       <div id="samples"><label>Example project<select id="sample"><option value="film">Film delivery</option><option value="photo">Photo archive</option></select></label><p class="help">Interactive example with fictional project data.</p></div>
       <!-- offline-controls-start -->
       <div id="inputs" hidden>
+        <div class="load-row"><b>Project file</b><label class="file-control">Open saved project<input type="file" id="project-file" accept=".json,application/json"></label><button id="save-project" type="button" disabled>Save project</button></div>
         <div class="load-row"><b>Current snapshot</b><label class="file-control">Scan a folder<input type="file" id="folder" webkitdirectory multiple></label><label class="file-control">Open snapshot<input type="file" id="current-file" accept=".json,application/json"></label></div>
         <div class="load-row"><b>Earlier snapshot</b><label class="file-control">Compare with saved snapshot<input type="file" id="baseline-file" accept=".json,application/json"></label><button type="button" id="remove-baseline">Clear comparison</button></div>
         <p class="help">Choose snapshots from the same project. You can also export a storage snapshot from the desktop app. Folder scans use names and sizes supplied by your browser and skip hidden entries.</p>
@@ -45,6 +46,18 @@
         <label><span>Prepared by <small>(optional)</small></span><input id="studio" maxlength="80" placeholder="Studio or team"></label>
         <label><span>Archive budget <small>(GiB, optional)</small></span><input id="budget" type="number" min="0.01" max="1000000000" step="any" inputmode="decimal" placeholder="e.g. 120"></label></div>
       <p id="status" role="status"></p>
+    </section>
+    <section id="history-panel" aria-labelledby="history-heading" hidden>
+      <header class="control-heading"><h2 id="history-heading">Delivery history</h2><span id="history-count"></span></header>
+      <div class="history-layout">
+        <div class="history-fields">
+          <label>Report milestone<select id="current-choice"></select></label>
+          <label>Compare with<select id="baseline-choice"></select></label>
+          <label>Internal milestone name<input id="milestone-name" maxlength="80" placeholder="e.g. Rough cut"></label>
+        </div>
+        <div class="trend"><h3>Storage by delivery</h3><ol id="timeline" aria-label="Storage by delivery, oldest first"></ol></div>
+      </div>
+      <p class="help">Your client report covers the selected comparison. Milestone names and the full history stay in the project file.</p>
     </section>
     <article id="report" aria-label="Shareable storage report">
       <header class="report-head"><div><p class="kicker" id="report-kind">Storage review</p><h2 id="report-name">Project handoff</h2><p id="byline"></p></div><p id="date"></p></header>
@@ -60,6 +73,7 @@
     <p class="help">The shareable report includes your labels, dates, category totals and budget. It omits individual filenames and folder paths. When printing, turn off browser headers and footers to omit the page location.</p>
   </main>
   <script src="offer.js"></script>
+  <script src="project.js"></script>
   <script src="review.js"></script>
 </body>
 </html>

@@ -17,8 +17,8 @@ h1, #report-name { font: 500 clamp(2.4rem, 5vw, 4.2rem)/1.04 Georgia, serif; let
 .offer p, .offer a { font-size: .86rem; }
 .offer a { display: inline-block; font-weight: 650; margin-top: 6px; color: #24553e; }
 .offer small { display: block; font-size: .72rem; }
-.controls, #report { border: 1px solid #cdd3c6; border-radius: 12px; background: #fffef9; padding: clamp(18px, 3vw, 32px); }
-.controls { margin-bottom: 20px; }
+.controls, #history-panel, #report { border: 1px solid #cdd3c6; border-radius: 12px; background: #fffef9; padding: clamp(18px, 3vw, 32px); }
+.controls, #history-panel { margin-bottom: 20px; }
 .control-heading, .report-head { justify-content: space-between; }
 .control-heading h2 { font-size: 1.05rem; }
 label { display: grid; gap: 4px; font-size: .83rem; font-weight: 600; }
@@ -58,10 +58,20 @@ meter { display: block; width: min(14vw,130px); height: 7px; }
 .actions { flex-wrap: wrap; margin: 18px 0 7px; }
 main { padding-bottom: 35px; }
 #empty { margin: 20px 0; }
+#history-panel { background: #f5f8ef; }
+#history-count { color: #506157; font-size: .84rem; }
+.history-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 28px; margin: 18px 0; }
+.history-fields { display: grid; gap: 10px; }
+.trend h3 { font-size: .88rem; margin: 0 0 8px; }
+#timeline { margin: 0; padding: 0; list-style: none; max-height: 245px; overflow: auto; }
+#timeline li { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(24px, 1fr) 7.5ch; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid #d5ddcf; font-size: .84rem; overflow-wrap: anywhere; }
+#timeline meter { width: 100%; height: 12px; }
+#timeline li > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width:680px) {
   main,.mast { width: calc(100% - 24px); }
   .intro { display: block; padding: 24px 0; }
   .offer { margin-top: 16px; }
+  .history-layout { grid-template-columns: 1fr; gap: 14px; }
   .fields { grid-template-columns: 1fr; gap: 8px; }
   #samples { align-items: start; flex-direction: column; gap: 4px; }
   .metrics { grid-template-columns: 1fr; }
@@ -71,7 +81,7 @@ main { padding-bottom: 35px; }
 @media print {
   @page { margin: 14mm; }
   body { background: white; }
-  .mast,.intro,.controls,.actions,main > .help { display: none; }
+  .mast,.intro,.controls,#history-panel,.actions,main > .help { display: none; }
   main { width: 100%; padding: 0; }
   #report { border: 0; padding: 0; }
   .metrics { grid-template-columns: repeat(3,1fr); }
