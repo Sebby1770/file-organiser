@@ -59,6 +59,21 @@
       </div>
       <p class="help">Your client report covers the selected comparison. Milestone names and the full history stay in the project file.</p>
     </section>
+    <section id="handoff-editor" class="controls" aria-labelledby="handoff-heading" hidden>
+      <div class="control-heading"><h2 id="handoff-heading">Prepare this delivery</h2></div>
+      <p class="help">These details are saved with the selected milestone and included in its client report.</p>
+      <label class="note-label">Delivery notes <small>(optional)</small><textarea id="delivery-note" maxlength="2000" rows="3" placeholder="Explain the delivery, exclusions or next steps for your client."></textarea></label>
+      <label class="check-label"><input id="include-plan" type="checkbox">Include an archive capacity plan</label>
+      <p id="plan-error" role="status"></p>
+      <div id="plan-controls" hidden>
+        <fieldset><legend>File types to retain</legend><div id="archive-categories"></div></fieldset>
+        <div class="plan-fields">
+          <label>Number of complete copies<select id="archive-copies"><option value="1">1 copy</option><option value="2">2 copies</option><option value="3">3 copies</option><option value="4">4 copies</option><option value="5">5 copies</option></select></label>
+          <label>Leave free on each copy<select id="archive-reserve"><option value="0">0%</option><option value="10">10%</option><option value="20">20%</option><option value="25">25%</option><option value="50">50%</option></select></label>
+        </div>
+        <p class="help">For example, 80 GiB of data needs 100 GiB per copy to leave 20% free. This calculates capacity from the scan; you arrange the storage and copying.</p>
+      </div>
+    </section>
     <article id="report" aria-label="Shareable storage report">
       <header class="report-head"><div><p class="kicker" id="report-kind">Storage review</p><h2 id="report-name">Project handoff</h2><p id="byline"></p></div><p id="date"></p></header>
       <p id="empty">Choose a folder or open a storage snapshot to start the report.</p>
@@ -66,11 +81,22 @@
         <div class="metrics"><div><span>Current storage</span><strong id="total"></strong><small id="count"></small></div><div><span>Change since baseline</span><strong id="delta"></strong><small id="baseline-date"></small></div><div><span>Archive budget</span><strong id="headroom"></strong><small id="budget-caption"></small></div></div>
         <p id="finding"></p><p id="coverage" hidden></p>
         <table><caption>File type breakdown</caption><thead><tr><th>File type</th><th>Current size</th><th>Change</th><th>Files now</th></tr></thead><tbody id="breakdown"></tbody></table>
+        <section id="archive-report" class="report-section" aria-labelledby="archive-title" hidden>
+          <h3 id="archive-title">Archive capacity plan</h3>
+          <p id="archive-selection"></p>
+          <dl class="capacity-grid">
+            <div><dt>Selected data</dt><dd id="archive-data"></dd></div>
+            <div><dt>Capacity per copy</dt><dd id="archive-per-copy"></dd><dd class="help" id="archive-decimal"></dd></div>
+            <div><dt>Total capacity</dt><dd id="archive-total"></dd><dd class="help" id="archive-assumptions"></dd></div>
+          </dl>
+          <p class="help">Capacity is calculated from logical file sizes and the chosen free-space allowance. Formatting and storage-system overhead require additional space. Copies and file integrity must be verified separately.</p>
+        </section>
+        <section id="note-report" class="report-section" hidden><h3>Delivery notes</h3><p id="report-note"></p></section>
         <p class="footnote" id="scope"></p>
       </div>
     </article>
     <div class="actions"><button id="download" class="primary" disabled>Download report</button><button id="print" disabled>Print / PDF</button><button id="snapshot" hidden disabled>Save current snapshot</button></div>
-    <p class="help">The shareable report includes your labels, dates, category totals and budget. It omits individual filenames and folder paths. When printing, turn off browser headers and footers to omit the page location.</p>
+    <p class="help">The shareable report includes your labels, dates, category totals, budget, delivery notes and enabled archive plan. Check any text you enter for private details before sharing. When printing, turn off browser headers and footers to omit the page location.</p>
   </main>
   <script src="offer.js"></script>
   <script src="project.js"></script>

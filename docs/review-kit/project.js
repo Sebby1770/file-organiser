@@ -30,11 +30,42 @@ const StorageProject = (() => {
     return snap;
   }
 
-  const format = 'file-organiser.storage-project.v1';
+  const format = 'file-organiser.storage-project.v2';
   const limit = 200;
   function label(value) {
     if (typeof value !== 'string' || value.length > 80) throw new Error('Project labels must be at most 80 characters.');
     return value;
+  }
+
+  function parseHandoff(value, snapshot) {
+    if (!value || typeof value.note !== 'string' || value.note.length > 2000) {
+      throw new Error('Delivery notes must be text of at most 2,000 characters.');
+    }
+    if (value.plan === null) return {note: value.note, plan: null};
+    const plan = value.plan;
+    const available = new Set(snapshot.groups.map(row => row.type));
+    if (!plan || !Array.isArray(plan.categories) ||
+        plan.categories.some(type => typeof type !== 'string' || !available.has(type)) ||
+        new Set(plan.categories).size !== plan.categories.length ||
+        !Number.isInteger(plan.copies) || plan.copies < 1 || plan.copies > 5 ||
+        ![0, 10, 20, 25, 50].includes(plan.reservePercent)) {
+      throw new Error('The saved archive plan contains invalid file types, copies or free-space settings.');
+    }
+    archiveCapacity(snapshot, plan);
+    return {note: value.note, plan: {
+      categories: [...plan.categories].sort(), copies: plan.copies, reservePercent: plan.reservePercent,
+    }};
+  }
+
+  function archiveCapacity(snapshot, plan) {
+    const selected = snapshot.groups.filter(row => plan.categories.includes(row.type));
+    const bytes = selected.reduce((sum, row) => sum + row.bytes, 0);
+    const files = selected.reduce((sum, row) => sum + row.files, 0);
+    // Reserve is a percentage of capacity, so 20% free means data uses 80%.
+    const perCopy = Math.ceil(bytes / (1 - plan.reservePercent / 100));
+    const capacity = perCopy * plan.copies;
+    if (!Number.isSafeInteger(capacity)) throw new Error('The planned capacity exceeds the supported size.');
+    return {bytes, files, perCopy, capacity};
   }
 
   class History {
@@ -61,7 +92,7 @@ const StorageProject = (() => {
         if (JSON.stringify(entry.snapshot) !== JSON.stringify(snapshot)) throw new Error('Two different snapshots have the same timestamp.');
       } else {
         if (this.entries.length >= limit) throw new Error('This project holds up to 200 milestones. Save it and start another project.');
-        entry = {snapshot, label: ''};
+        entry = {snapshot, label: '', handoff: {note: '', plan: null}};
         this.entries.push(entry);
         this.entries.sort((a, b) => a.snapshot.captured.localeCompare(b.snapshot.captured));
       }
@@ -90,11 +121,11 @@ const StorageProject = (() => {
 
     serialize(settings) {
       return {schema: format, project: settings.project, studio: settings.studio, budget: settings.budget,
-        milestones: this.entries, current: this.current.captured, baseline: this.baseline?.captured ?? null};
+        milestones: this.entries.map(entry => ({...entry, handoff: parseHandoff(entry.handoff, entry.snapshot)})), current: this.current.captured, baseline: this.baseline?.captured ?? null};
     }
 
     static open(value) {
-      if (!value || value.schema !== format || !Array.isArray(value.milestones) || !value.milestones.length || value.milestones.length > limit) {
+      if (!value || ![format, 'file-organiser.storage-project.v1'].includes(value.schema) || !Array.isArray(value.milestones) || !value.milestones.length || value.milestones.length > limit) {
         throw new Error('Choose a saved Storage Review Kit project file.');
       }
       const settings = {project: label(value.project), studio: label(value.studio), budget: value.budget};
@@ -106,6 +137,7 @@ const StorageProject = (() => {
         if (!item) throw new Error('The project contains an invalid milestone.');
         const entry = history.add(item.snapshot);
         entry.label = label(item.label);
+        entry.handoff = parseHandoff(item.handoff === undefined ? {note: '', plan: null} : item.handoff, entry.snapshot);
       }
       if (history.entries.length !== value.milestones.length) throw new Error('The project contains a repeated milestone.');
       history.select(value.current);
@@ -113,6 +145,6 @@ const StorageProject = (() => {
       return {history, settings};
     }
   }
-  return {History, types, schema, totals};
+  return {History, types, schema, totals, archiveCapacity};
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = StorageProject;

@@ -43,11 +43,15 @@ def build(destination):
     current = example(8, 12, 60)
     latest = example(15, 10, 68)
     project = {
-        "schema": "file-organiser.storage-project.v1",
+        "schema": "file-organiser.storage-project.v2",
         "project": "Example film delivery", "studio": "Example studio", "budget": 80,
         "milestones": [{"label": label, "snapshot": snapshot} for label, snapshot in
                        [("Assembly", baseline), ("Rough cut", current), ("Final delivery", latest)]],
         "current": latest["captured"], "baseline": baseline["captured"],
+    }
+    project["milestones"][-1]["handoff"] = {
+        "note": "Final film delivery. Retain images and video for two complete archive copies.",
+        "plan": {"categories": ["Images", "Videos"], "copies": 2, "reservePercent": 20},
     }
     entries = {
         "Storage Review Kit.html": page, "START HERE.md": (ROOT / "review-kit/START-HERE.md").read_text(encoding="utf-8"),

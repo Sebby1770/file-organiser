@@ -18,7 +18,7 @@ Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/f
 
 ## Storage Review Kit
 
-[Try a project handoff with sample data](https://sebby1770.github.io/file-organiser/review-kit/). The separate offline kit keeps a local delivery history, compares any two milestones, checks an archive budget, and exports a printable HTML report without filenames or local paths. It works directly from a folder in desktop Chromium or from the desktop app’s **Export storage snapshot** action. Downloading a snapshot is explicit, and a comparison uses two scans from the same method.
+[Try a project handoff with sample data](https://sebby1770.github.io/file-organiser/review-kit/). The separate offline kit keeps a local delivery history, compares any two milestones, checks an archive budget, plans capacity for multiple archive copies, and exports a printable HTML report without filenames or local paths. It works directly from a folder in desktop Chromium or from the desktop app’s **Export storage snapshot** action. Downloading a snapshot is explicit, and a comparison uses two scans from the same method.
 
 Build the standalone delivery ZIP with `python3 scripts/build_review_kit.py`, extract it and open **Storage Review Kit.html**. It includes a worked three-delivery project, example snapshots, a quick start and the licence. See the [seller setup](review-kit/SELLER.md) for delivery and checkout configuration.
 

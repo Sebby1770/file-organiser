@@ -39,6 +39,9 @@ def test_delivery_contains_offline_tool_and_reproducible_worked_example(tmp_path
         assert [entry["snapshot"] for entry in milestones[:2]] == [before, after]
         assert project["current"] == milestones[-1]["snapshot"]["captured"]
         assert project["baseline"] == before["captured"]
+        assert project["schema"] == "file-organiser.storage-project.v2"
+        plan = milestones[-1]["handoff"]["plan"]
+        assert plan == {"categories": ["Images", "Videos"], "copies": 2, "reservePercent": 20}
         for sample in (before, after):
             assert sample["source"] == "browser"
         def total(sample):

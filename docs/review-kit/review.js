@@ -2,7 +2,7 @@
 (() => {
   const id = name => document.getElementById(name);
   const demo = document.body.dataset.mode === 'demo';
-  const {History, schema, types, totals} = StorageProject;
+  const {History, schema, types, totals, archiveCapacity} = StorageProject;
   const gib = 1024 ** 3;
   const suffixes = new Map(Object.entries(types).flatMap(([type, list]) => list.split(' ').filter(Boolean).map(ext => [ext, type])));
   let history = new History();
@@ -34,10 +34,12 @@
     const reportDate = stamp => sameDay ? new Date(stamp).toLocaleString() : date(stamp);
     id('date').textContent = available ? `Scan date · ${reportDate(current.captured)}` : '';
     id('save-project').disabled = !available || !valid || busy;
-    id('history-panel').hidden = !available;
+    id('history-panel').hidden = id('handoff-editor').hidden = !available;
+    for (const control of id('handoff-editor').querySelectorAll('input, select, textarea')) control.disabled = busy;
     for (const key of ['current-choice', 'baseline-choice', 'milestone-name']) id(key).disabled = busy;
     if (!demo) id('remove-baseline').disabled = !baseline || busy;
     if (!available) return;
+    renderHandoff();
     const now = totals(current);
     id('total').textContent = size(now.bytes);
     id('count').textContent = `${now.files.toLocaleString()} files`;
@@ -70,6 +72,65 @@
     id('scope').textContent = 'Figures use logical file sizes. A smaller folder may reflect files moved elsewhere. Disk space freed, backup completeness, and file contents are not measured.';
   }
 
+  function refreshHandoff() {
+    const entry = history.find(history.current.captured);
+    const {note, plan} = entry.handoff;
+    id('delivery-note').value = note;
+    id('include-plan').checked = !!plan;
+    id('plan-controls').hidden = !plan;
+    id('archive-copies').value = String(plan?.copies || 1);
+    id('archive-reserve').value = String(plan?.reservePercent || 0);
+    id('archive-categories').replaceChildren(...entry.snapshot.groups.map(row => {
+      const label = document.createElement('label');
+      label.className = 'check-label';
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.value = row.type;
+      check.checked = !!plan?.categories.includes(row.type);
+      label.append(check, document.createTextNode(`${row.type} · ${size(row.bytes)}`));
+      return label;
+    }));
+  }
+
+  function renderHandoff() {
+    const entry = history.find(history.current.captured);
+    const {note, plan} = entry.handoff;
+    id('note-report').hidden = !note.trim();
+    id('report-note').textContent = note;
+    id('archive-report').hidden = !plan;
+    id('plan-error').textContent = '';
+    if (!plan) return;
+    let estimate;
+    try {
+      estimate = archiveCapacity(entry.snapshot, plan);
+    } catch (error) {
+      id('plan-error').textContent = error.message + ' Reduce the number of copies or the free-space allowance.';
+      id('save-project').disabled = id('download').disabled = id('print').disabled = true;
+      id('archive-report').hidden = true;
+      return;
+    }
+    id('archive-selection').textContent = plan.categories.length
+      ? `Retain ${plan.categories.join(', ')} · ${estimate.files.toLocaleString()} files per copy`
+      : 'No file types selected.';
+    id('archive-data').textContent = size(estimate.bytes);
+    id('archive-per-copy').textContent = size(estimate.perCopy);
+    id('archive-total').textContent = size(estimate.capacity);
+    id('archive-decimal').textContent = `${(estimate.perCopy / 1e9).toLocaleString(undefined, {maximumFractionDigits: 2})} GB in decimal units`;
+    id('archive-assumptions').textContent = `${plan.copies} ${plan.copies === 1 ? 'copy' : 'copies'} · ${plan.reservePercent}% free per copy`;
+  }
+
+  function updatePlan() {
+    const entry = history.find(history.current.captured);
+    entry.handoff.plan = id('include-plan').checked ? {
+      categories: Array.from(id('archive-categories').querySelectorAll('input:checked'), input => input.value),
+      copies: Number(id('archive-copies').value),
+      reservePercent: Number(id('archive-reserve').value),
+    } : null;
+    dirty = !demo;
+    id('plan-controls').hidden = !entry.handoff.plan;
+    render();
+  }
+
   function sample() {
     const film = id('sample').value === 'film';
     const snap = (stamp, rows) => ({schema, source:'browser', captured: stamp, errors:0, groups: rows.map(([type, gb, files]) => ({type, bytes: gb * gib, files}))});
@@ -80,6 +141,10 @@
     second.label = film ? 'Rough cut' : 'Full shoot';
     const last = history.add(snap('2026-04-08T12:00:00Z', film ? [['Videos',60,31],['Audio',5,38],['Design',1,4]] : [['Images',50,780],['Archives',12,4]]));
     last.label = film ? 'Final delivery' : 'Edited archive';
+    last.handoff = {
+      note: film ? 'Final picture and audio delivery. Allow space for two archive copies.' : 'Edited image archive with the packaged delivery files.',
+      plan: {categories: last.snapshot.groups.map(row => row.type), copies: 2, reservePercent: 20},
+    };
     refreshHistory();
     id('project').value = film ? 'Short film delivery' : 'Spring photo archive';
     id('budget').value = film ? '64' : '80';
@@ -162,6 +227,7 @@
   function refreshHistory() {
     const {current, baseline, entries} = history;
     if (!current) return;
+    refreshHandoff();
     const newest = entries.slice().reverse();
     const stamp = s => new Date(s.captured).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
     const option = entry => new Option(
@@ -212,12 +278,24 @@
     dirty = !demo;
   };
   id('milestone-name').onchange = refreshHistory;
+  id('delivery-note').oninput = () => {
+    history.find(history.current.captured).handoff.note = id('delivery-note').value;
+    dirty = !demo;
+    render();
+  };
+  id('include-plan').onchange = () => {
+    if (id('include-plan').checked) {
+      for (const input of id('archive-categories').querySelectorAll('input')) input.checked = true;
+    }
+    updatePlan();
+  };
+  for (const name of ['archive-copies', 'archive-reserve', 'archive-categories']) id(name).onchange = updatePlan;
   id('reset').onclick = () => { if (canDiscard()) reset(); };
   id('print').onclick = () => window.print();
   id('download').onclick = () => {
     const report = id('report').cloneNode(true);
     report.querySelectorAll('[hidden]').forEach(node => node.remove());
-    const css = 'body{max-width:900px;margin:40px auto;padding:0 18px;color:#25382c;font:16px/1.5 system-ui,sans-serif}h2{font:38px Georgia,serif}.kicker,small,th,.footnote{color:#4b6256}.metrics{display:flex;flex-wrap:wrap;gap:24px;border-block:1px solid #bac9b5;padding:15px 0}.metrics strong,.metrics small{display:block}.metrics strong{font-size:24px}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:right}th:first-child,td:first-child,caption{text-align:left}meter{display:block}article{overflow-wrap:anywhere}';
+    const css = 'body{max-width:900px;margin:40px auto;padding:0 18px;color:#25382c;font:16px/1.5 system-ui,sans-serif}h2{font:38px Georgia,serif}.kicker,small,th,.footnote{color:#4b6256}.metrics{display:flex;flex-wrap:wrap;gap:24px;border-block:1px solid #bac9b5;padding:15px 0}.metrics strong,.metrics small{display:block}.metrics strong{font-size:24px}table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:right}th:first-child,td:first-child,caption{text-align:left}meter{display:block}article{overflow-wrap:anywhere}.report-section{border-top:1px solid #bac9b5;margin-top:24px;padding-top:12px}h3{font-size:18px}.capacity-grid{display:flex;flex-wrap:wrap;gap:24px}.capacity-grid dd{margin:0;font-size:24px}.capacity-grid .help,.help{font-size:13px;color:#4b6256}#report-note{white-space:pre-wrap}';
     download('storage-review.html', `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Storage review</title><style>${css}</style><main>${report.outerHTML}</main></html>`, 'text/html');
   };
   if (demo) {
@@ -237,7 +315,12 @@
       const budget = id('budget').valueAsNumber;
       const settings = {project: id('project').value, studio: id('studio').value, budget: Number.isFinite(budget) ? budget : null};
       const slug = settings.project.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
-      download(slug ? `storage-project-${slug}.json` : 'storage-project.json', JSON.stringify(history.serialize(settings), null, 2), 'application/json');
+      try {
+        download(slug ? `storage-project-${slug}.json` : 'storage-project.json', JSON.stringify(history.serialize(settings), null, 2), 'application/json');
+      } catch (error) {
+        id('status').textContent = 'Check the archive plans in this project. ' + error.message;
+        return;
+      }
       dirty = false;
       id('status').textContent = 'Project downloaded. Open this file to continue later.';
     };
