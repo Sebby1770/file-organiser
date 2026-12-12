@@ -1,0 +1,134 @@
+"""Build a synthetic studio closeout, including a real interrupted transfer."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from file_organiser.archives import ArchiveService
+from file_organiser.projects import ProjectStore
+
+CRASH = """
+import os, sys
+from file_organiser.archives import ArchiveService
+def pause_after_publish(stage,path):
+    if stage == 'published':
+        os._exit(91)
+ArchiveService().run(sys.argv[1],approve=True,checkpoint=pause_after_publish)
+"""
+
+
+def fixture(folder):
+    folder.mkdir(parents=True, exist_ok=False)
+    source = folder / "South Coast"
+    drive = folder / "Archive"
+    restore = folder / "Retrieval"
+    for directory in (
+        drive,
+        restore,
+        source / "Delivery",
+        source / "Source",
+        source / "Cache",
+    ):
+        directory.mkdir(parents=True)
+    os.environ["FILE_ORGANISER_DATA_DIR"] = str(folder / "Local records")
+    store = ProjectStore()
+    project = store.register(source, "South Coast · Sample campaign")["id"]
+    for name, size in [
+        ("Delivery/Trailer.mov", 8),
+        ("Delivery/Poster.jpg", 2),
+        ("Source/Interview.wav", 5),
+        ("Cache/Render.tmp", 3),
+    ]:
+        (source / name).write_bytes(b"sample data only" * (size * 65536))
+    first = store.scan(project)
+    store.milestone(
+        project, first["id"], "Rough cut", "Synthetic project with placeholder media."
+    )
+    (source / "Delivery" / "Credits.txt").write_text(
+        "Sample campaign credits", encoding="utf-8"
+    )
+    (source / "Delivery" / "Trailer.mov").write_bytes(b"final cut" * 1048576)
+    final = store.scan(project)
+    store.milestone(
+        project, final["id"], "Client delivery", "Final trailer and credits added."
+    )
+    service = ArchiveService(store)
+    first_copy = service.plan(project, drive, exclude=["Cache/*"])
+    child = subprocess.run(
+        [sys.executable, "-c", CRASH, first_copy["id"]], cwd=ROOT, timeout=45
+    )
+    if child.returncode != 91:
+        raise RuntimeError("The fault injection did not reach publication.")
+    resumed = service.run(first_copy["id"])
+    if not resumed["verified"]:
+        raise RuntimeError("Recovery failed")
+    # Only the new synthetic fixture can reach this point.
+    (Path(resumed["target"]) / "Delivery" / "Credits.txt").write_bytes(
+        b"deliberate corruption"
+    )
+    try:
+        service.verify(resumed["id"])
+    except ValueError as error:
+        if (
+            "failed verification" not in str(error)
+            or service.job(resumed["id"])["verified"]
+        ):
+            raise
+    else:
+        raise RuntimeError("Corruption was accepted")
+    second = service.plan(project, drive, exclude=["Cache/*"])
+    completed = service.run(second["id"], approve=True)
+    restore_plan = service.plan(
+        project, restore, parent=completed["id"], paths=["Delivery/Trailer.mov"]
+    )
+    retrieved = service.run(restore_plan["id"], approve=True)
+    if (Path(retrieved["target"]) / "Delivery" / "Trailer.mov").read_bytes() != (
+        source / "Delivery" / "Trailer.mov"
+    ).read_bytes():
+        raise RuntimeError("Restored trailer differs from original")
+    (folder / "Handoff.html").write_text(
+        service.receipt(completed["id"]), encoding="utf-8"
+    )
+    (folder / "Private manifest.json").write_text(
+        json.dumps(service.manifest(completed["id"]), indent=2), encoding="utf-8"
+    )
+    for name, scan in (("01-rough-cut", first), ("02-delivery", final)):
+        (folder / (name + ".json")).write_text(
+            json.dumps(store.storage_snapshot(project, scan["id"]), indent=2),
+            encoding="utf-8",
+        )
+    print(
+        "Synthetic closeout passed. Recovered after process exit, detected corruption, verified a second archive, and restored the trailer."
+    )
+    print("Open the handoff and both Review Kit snapshots in", folder)
+    return source
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "directory",
+        type=Path,
+        help="A new folder for the demo. Existing folders are refused.",
+    )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Open the isolated project in the desktop workspace.",
+    )
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    source = fixture(args.directory.expanduser().resolve())
+    if args.serve:
+        from file_organiser.app_server import serve_app
+
+        serve_app(folder=source, port=args.port, open_browser=not args.no_browser)

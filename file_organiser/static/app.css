@@ -216,6 +216,11 @@ dialog .meta { margin: 10px 0; }
 .project-area .sections { flex-wrap: wrap; }
 .project-area ol { padding-left: 22px; }
 .project-area .project-table table { table-layout: fixed; }
+#report-preview { width: min(620px, 94vw); max-height: 90vh; overflow: auto; }
+#report-preview .meta, #report-preview table { margin: 14px 0; }
+#report-preview table { width: 100%; border-collapse: collapse; }
+#report-preview th, #report-preview td { padding: 7px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+#report-preview th { width: 38%; }
 .project-area th:first-child { width: 50%; }
 .project-job th:first-child { width: 16%; }
 .project-job th:nth-child(2) { width: 46%; }

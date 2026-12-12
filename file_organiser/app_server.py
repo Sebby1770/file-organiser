@@ -218,7 +218,9 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         def log_message(self, fmt: str, *args: object) -> None:
             if sys.stderr is not None:
                 # Never log query strings, which can contain private search terms.
-                sys.stderr.write("[app] " + getattr(self, "command", "request") + " " + urlparse(getattr(self, "path", "")).path + "\n")
+                method = getattr(self, "command", None) or "request"
+                path = getattr(self, "path", "").partition("?")[0]
+                sys.stderr.write(f"[app] {method} {path}\n")
 
         def _request_authorized(self) -> bool:
             supplied = self.headers.get("X-File-Organiser-Token", "")
@@ -251,7 +253,10 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                     return
                 try:
                     if path == "/api/projects/receipt":
-                        self._download(projects.archives.receipt(qs.get("job", "")).encode(), "text/html; charset=utf-8", "archive-verification.html")
+                        self._download(projects.archives.receipt(qs.get("job", ""),qs.get("label")=="1").encode(), "text/html; charset=utf-8", "archive-verification.html")
+                    elif path == "/api/projects/report-preview":
+                        fields = projects.archives.report_fields(qs.get("job",""),qs.get("label")=="1")
+                        self._json({"ok":True,"fields":fields})
                     elif path == "/api/projects/manifest":
                         self._download(json.dumps(projects.archives.manifest(qs.get("job", "")),indent=2).encode(), "application/json", "private-archive-manifest.json")
                     elif path == "/api/projects/snapshot":

@@ -151,6 +151,13 @@
     </div>
   </main>
   <dialog id="trash-dialog" aria-labelledby="trash-title"><form method="dialog"><h2 id="trash-title">Move selected items to Trash?</h2><p class="meta" id="trash-summary"></p><ul id="trash-paths"></ul><div class="dialog-actions"><button class="btn ghost" value="cancel" autofocus>Cancel</button><button class="btn danger" value="confirm">Move to Trash</button></div></form></dialog>
+  <dialog id="report-preview" aria-labelledby="report-title">
+    <p class="eyebrow">Client handoff</p><h2 id="report-title">Verification report</h2>
+    <p class="meta">This report omits file paths, names, operator accounts and private notes. Results apply at the recorded time. Empty folders and metadata are outside the verification scope.</p>
+    <label><input id="report-label" type="checkbox"> Include the project name</label>
+    <table><tbody id="report-fields"></tbody></table>
+    <div class="dialog-actions"><button id="report-close" class="btn ghost" type="button">Close</button><button id="report-download" class="btn" type="button">Download report</button></div>
+  </dialog>
   <script src="/sunburst.js"></script>
   <script src="/workspace.js"></script>
   <script src="/duplicate_review.js"></script>

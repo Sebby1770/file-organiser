@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import uuid
+from functools import lru_cache
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -415,19 +416,23 @@ class ProjectStore:
         params = (scan["id"], pattern)
         condition = "scan=? AND path LIKE ? ESCAPE '\\'"
         summary = self.scan_summary(scan["id"])
-        total = (
-            self.query("SELECT COUNT(*) AS n FROM files WHERE " + condition, params)[0][
-                "n"
-            ]
-            if search
-            else summary["files"]
-        )
-        rows = self.query(
-            "SELECT path,size,category FROM files WHERE "
-            + condition
-            + " ORDER BY path LIMIT 100 OFFSET ?",
-            (*params, offset),
-        )
+        # The composite (scan,path) index can count and locate the first hit
+        # without loading metadata. Avoid a second full pass for rare terms.
+        total, first = summary["files"], ""
+        if search:
+            bounds = self.query(
+                "SELECT COUNT(*) AS n,MIN(path) AS first FROM files WHERE " + condition,
+                params,
+            )[0]
+            total, first = bounds["n"], bounds["first"]
+        rows = []
+        if offset < total:
+            rows = self.query(
+                "SELECT path,size,category FROM files WHERE "
+                + condition
+                + " AND path>=? ORDER BY path LIMIT ? OFFSET ?",
+                (*params, first, min(100, total - offset), offset),
+            )
         return {"rows": rows, "total": total, "scan": summary}
 
     def changes(self, project_id):
@@ -441,6 +446,12 @@ class ProjectStore:
                 "message": "Complete two scans to compare observations.",
             }
         current, previous = [row["id"] for row in scans]
+        return self._compare_generations(current, previous)
+
+    @lru_cache(maxsize=16)
+    def _compare_generations(self, current, previous):
+        # Finished generations are immutable. Reuse this bounded result while
+        # the operator searches and the desktop polls background work.
         sql = """SELECT a.path, 'added' AS change FROM files a WHERE a.scan=? AND NOT EXISTS (SELECT 1 FROM files b WHERE b.scan=? AND b.path=a.path)
           UNION ALL SELECT b.path,'removed' FROM files b WHERE b.scan=? AND NOT EXISTS (SELECT 1 FROM files a WHERE a.scan=? AND a.path=b.path)
           UNION ALL SELECT a.path,'metadata changed' FROM files a JOIN files b ON a.path=b.path WHERE a.scan=? AND b.scan=? AND a.fingerprint!=b.fingerprint

@@ -45,6 +45,8 @@ def test_archive_restore_and_reopen(workspace, tmp_path):
     assert restored["kind"] == "restore" and restored["status"] == "verified"
     assert (Path(restored["target"]) / "invoice.txt").read_text() == "receipt"
     assert "invoice.txt" not in reopened.receipt(job["id"])
+    assert "Latest verified restore" in reopened.receipt(job["id"])
+    assert "Studio" not in reopened.receipt(job["id"], include_label=False)
     assert str(source) not in reopened.receipt(job["id"])
 
 

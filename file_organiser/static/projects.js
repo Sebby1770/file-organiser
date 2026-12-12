@@ -319,11 +319,7 @@
       );
     }
     if (job.approved) button("Verify destination", () => act({ action: "verify", job: job.id }), busy);
-    button(
-      "Download verification report",
-      () => download(job.id, "receipt", "archive-verification.html"),
-      busy,
-    );
+    button("Preview verification report", () => previewReport(job.id), busy);
     card.append(actions);
     if (job.verified) {
       const restore = document.createElement("form");
@@ -343,6 +339,36 @@
       card.append(restore);
     }
     return card;
+  }
+  function previewReport(job) {
+    const modal = el("report-preview"),
+      label = el("report-label"),
+      save = el("report-download");
+    label.checked = false;
+    let request = 0;
+    async function render() {
+      const ticket = ++request;
+      save.disabled = true;
+      const params = new URLSearchParams({ job, label: label.checked ? "1" : "0" });
+      const response = await apiFetch("/api/projects/report-preview?" + params);
+      const data = await response.json();
+      if (ticket !== request || !modal.open) return;
+      if (!data.ok) {
+        el("report-fields").textContent = data.error;
+        return;
+      }
+      el("report-fields").innerHTML = data.fields
+        .map(([key, value]) => `<tr><th>${esc(key)}</th><td>${esc(value)}</td></tr>`)
+        .join("");
+      save.disabled = false;
+      save.onclick = async () =>
+        saveResponse(await apiFetch("/api/projects/receipt?" + params), "archive-verification.html");
+    }
+    el("report-fields").replaceChildren();
+    el("report-close").onclick = () => modal.close();
+    label.onchange = render;
+    modal.showModal();
+    render();
   }
   async function download(job, kind, name) {
     const response = await apiFetch(`/api/projects/${kind}?job=${encodeURIComponent(job)}`);

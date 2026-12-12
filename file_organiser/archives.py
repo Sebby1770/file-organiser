@@ -816,29 +816,59 @@ class ArchiveService:
             "privacy": "Private manifest includes file paths. Verification describes a recorded observation.",
         }
 
-    def receipt(self, job_id):
+    def report_fields(self, job_id, include_label=True):
         job = self.job(job_id)
         project = self.store.project(job["project"])
+        complete = (
+            job["status"] == "verified"
+            and job["completed"] == job["files"]
+            and job["verified"]
+        )
+        if complete and self.plan_digest(job_id) != job["plan_digest"]:
+            raise ValueError(
+                "Inconsistent manifest. Verify the archive before exporting."
+            )
+        restore = self.store.query(
+            """SELECT verified,completed FROM (
+            SELECT j.verified AS verified,COUNT(*) AS completed FROM jobs j JOIN operations o ON j.id=o.job
+            WHERE j.parent=? AND j.status='verified' AND j.verified IS NOT NULL
+            GROUP BY j.id ORDER BY j.verified DESC LIMIT 1)""",
+            (job_id,),
+        )
         values = [
-            ("Project", project["label"]),
             ("Operation", job["kind"]),
             ("Status", job["status"]),
-            ("Files verified", f"{job['completed']} of {job['files']}"),
+            ("Files with recorded checks", f"{job['completed']} of {job['files']}"),
             ("Bytes included", job["bytes"]),
-            ("Verified at", job["verified"] or "Verification incomplete"),
+            ("Verified at", job["verified"] if complete else "Verification incomplete"),
             ("Method", "Independent SHA-256 destination reads"),
             ("Excluded files", json.loads(job["policy"]).get("excluded_files", 0)),
             ("Plan fingerprint", job["plan_digest"] or "Incomplete"),
             ("Job ID", job_id),
         ]
+        if include_label:
+            values.insert(0, ("Project", project["label"]))
+        if job["parent"]:
+            values.append(("Source job", job["parent"]))
+        if restore:
+            values.append(
+                (
+                    "Latest verified restore",
+                    f"{restore[0]['completed']} of {job['files']} files at {restore[0]['verified']}",
+                )
+            )
+        return values
+
+    def receipt(self, job_id, include_label=True):
+        values = self.report_fields(job_id, include_label)
         rows = "".join(
             f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>"
             for k, v in values
         )
         return (
             '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            "<title>Project archive verification</title><style>body{max-width:850px;margin:50px auto;padding:20px;font:16px/1.6 system-ui;color:#25382c}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #ddd}td{overflow-wrap:anywhere}</style>"
-            "<h1>Project archive verification</h1><table>"
+            "<title>Project archive verification</title><style>body{max-width:760px;margin:40px auto;padding:20px;font:16px/1.6 system-ui;color:#25382c}h1{font:normal clamp(32px,5vw,50px)/1.1 Georgia,serif}header{color:#355a41;letter-spacing:.12em;font-size:13px;font-weight:bold;border-top:5px solid;padding-top:18px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px;border-bottom:1px solid #d6dbce}th{width:34%}td{overflow-wrap:anywhere}p{color:#465449;font-size:14px}@media(max-width:540px){th,td{display:block;width:auto;padding:5px}th{border:0}}</style>"
+            "<header>FILE ORGANISER / HANDOFF</header><h1>Project archive verification</h1><table>"
             + rows
             + "</table><p>Results describe the included files at the recorded time. Files changed later require verification again. Logical file sizes are reported. This copy workflow preserves file contents; timestamps, permissions, ACLs and extended attributes are outside its verification scope.</p></html>"
         )
