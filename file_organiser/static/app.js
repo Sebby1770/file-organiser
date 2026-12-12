@@ -522,6 +522,24 @@ async function refreshOrganizeStatus() {
     host.textContent = data.error || "Could not read organise history.";
     return;
   }
+  if (data.recovery) {
+    const plan = data.recovery;
+    const label = plan.committed ? "Finish recording completed transaction" : "Recover interrupted changes";
+    host.innerHTML = `<div class="transaction-card"><div><strong>${label}</strong>
+      <p class="meta">${plan.actions.length} paths to restore. Interrupted copies are retained under .file-organiser/recovered.</p>
+      <ul>${plan.actions.map(row=>`<li>${esc(row.from)} → ${esc(row.to)}</li>`).join("")}</ul>
+      <button class="btn" type="button">${label}</button></div></div>`;
+    host.querySelector("button").onclick = async () => {
+      if (!confirm(`Apply the reviewed recovery for transaction ${plan.transaction_id}?`)) return;
+      const result = await apiFetch("/api/organize/recover", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({transaction_id:plan.transaction_id})
+      }).then(response=>response.json());
+      if (result.ok) startScan(scan.root,"Recovery completed. ");
+      else statusEl.textContent = result.error;
+    };
+    return;
+  }
   const undo = data.undo;
   if (!undo) {
     host.innerHTML = "<p class='meta'>No organise transaction is available to undo for this folder.</p>";

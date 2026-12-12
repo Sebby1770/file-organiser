@@ -456,7 +456,9 @@ class FolderLock:
                         created = self.path.stat().st_mtime
                     except OSError:
                         created = time.time()
-                stale = not _pid_is_alive(pid) and (time.time() - created) > 30
+                # A fully written lock with a dead owner can be recovered
+                # immediately. Give a writer time to finish an incomplete one.
+                stale = not _pid_is_alive(pid) and (pid > 0 or (time.time() - created) > 30)
                 if attempt == 0 and stale:
                     try:
                         self.path.unlink()
@@ -589,11 +591,15 @@ def execute_plan(
         planned=len(prepared.operations),
     )
     runtime: List[Dict[str, Any]] = []
+    journal = None
     try:
         with FolderLock(prepared.root):
             # Close the scan/apply race as far as practical: validate every
             # fingerprint and symlink component again while holding the lock.
             prepared = prepare_plan(data)
+            from .recovery import begin
+
+            journal = begin(prepared, transaction_id)
             backup_dir = validate_internal_path(
                 prepared.root,
                 prepared.root / INTERNAL_DIRNAME / "backups" / transaction_id,
@@ -679,10 +685,21 @@ def execute_plan(
                     "on_conflict": prepared.on_conflict,
                 },
             )
+            # History is now authoritative. A stale intent can be reconciled
+            # by transaction ID if cleanup is interrupted after this point.
+            try:
+                journal.unlink()
+            except OSError:
+                pass
             if not any(item.get("backup") for item in runtime):
                 _remove_empty_parents(backup_dir, prepared.root)
     except BaseException as exc:
         rollback_errors = _rollback_apply(prepared.mode, runtime, prepared.root)
+        if journal is not None and not rollback_errors:
+            try:
+                journal.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                rollback_errors.append(str(cleanup_error))
         result.errors.append(str(exc))
         result.errors.extend(rollback_errors)
         result.rolled_back = bool(runtime)
@@ -869,8 +886,13 @@ def undo_latest(
     result = TransactionResult(transaction_id, mode, len(prepared))
     runtime: List[Dict[str, Any]] = []
     undo_dir = root / INTERNAL_DIRNAME / "undo" / uuid.uuid4().hex
+    journal = None
+    committed = False
     try:
         with FolderLock(root):
+            from .recovery import require_clear
+
+            require_clear(root)
             latest = history.peek()
             if not latest:
                 raise PlanError("undo history disappeared")
@@ -878,6 +900,9 @@ def undo_latest(
                 raise PlanError("undo history changed before apply")
             prepared = _validate_undo(root, latest)
             validate_internal_path(root, undo_dir)
+            from .recovery import begin_undo
+
+            journal = begin_undo(root, prepared, mode, undo_dir, history.load_stack())
             for index, operation in enumerate(prepared):
                 current: Path = operation["current"]
                 original: Path = operation["original"]
@@ -909,17 +934,26 @@ def undo_latest(
                 result.completed += 1
 
             history.pop(expected_id=snapshot.get("id"))
+            committed = True
             for item in runtime:
                 staged = item.get("staged")
                 if staged is not None and (staged.exists() or staged.is_symlink()):
                     staged.unlink()
             history.discard_backups(snapshot)
             _remove_empty_parents(undo_dir, root)
+            journal.unlink()
     except BaseException as exc:
         result.errors.append(str(exc))
-        result.errors.extend(_rollback_undo(runtime))
-        result.rolled_back = bool(runtime)
-        result.completed = 0
+        if not committed:
+            errors = _rollback_undo(runtime)
+            result.errors.extend(errors)
+            if journal is not None and not errors:
+                try:
+                    journal.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    result.errors.append(str(cleanup_error))
+            result.rolled_back = bool(runtime)
+            result.completed = 0
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
     return result

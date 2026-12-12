@@ -352,3 +352,57 @@ def test_report_escapes_label_and_excludes_paths_and_private_notes(workspace):
     assert "Verification incomplete" in receipt and "Excluded files" in receipt
     assert service.review(job["id"], search="film", excluded=True)["total"] == 1
     assert service.review(job["id"], search="film")["total"] == 0
+
+
+def test_portable_manifest_restores_without_old_database_or_source(workspace, tmp_path):
+    store, service, project, source, destination = workspace
+    job = service.plan(project["id"], destination, exclude=["*.txt"])
+    service.run(job["id"], approve=True)
+    manifest = tmp_path / "private.json"
+    manifest.write_text(json.dumps(service.manifest(job["id"])))
+    source.rename(tmp_path / "disconnected")
+    relocated = Path(job["target"]).rename(tmp_path / "reconnected")
+    fresh = ArchiveService(ProjectStore(tmp_path / "new-computer"))
+    imported = fresh.import_archive(manifest, relocated)
+    assert imported["kind"] == "imported"
+    assert fresh.verify(imported["id"])["completed"] == 1
+    with pytest.raises(ValueError, match="read-only"):
+        fresh.run(imported["id"], approve=True)
+    restore = tmp_path / "retrieval"
+    restore.mkdir()
+    proposed = fresh.plan(imported["project"], restore, parent=imported["id"])
+    result = fresh.run(proposed["id"], approve=True)
+    assert (
+        Path(result["target"]) / "sub" / "film.mp4"
+    ).read_bytes() == b"footage" * 2000
+    assert not (Path(result["target"]) / "invoice.txt").exists()
+    (relocated / "sub" / "film.mp4").write_bytes(b"damaged")
+    with pytest.raises(ValueError, match="failed"):
+        fresh.import_archive(manifest, relocated)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "../outside.txt",
+        "/absolute",
+        "C:/outside",
+        "a/../../outside",
+        ".file-organiser-owner",
+    ],
+)
+def test_import_rejects_unsafe_paths_even_with_recomputed_digest(
+    workspace, tmp_path, invalid
+):
+    store, service, project, source, destination = workspace
+    job = service.plan(project["id"], destination)
+    service.run(job["id"], approve=True)
+    data = service.manifest(job["id"])
+    data["files"][0]["path"] = invalid
+    data["job"]["plan_digest"] = service._digest(
+        data["job"], data["files"], data["exclusions"]
+    )
+    manifest = tmp_path / "invalid.json"
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="manifest path"):
+        service.import_archive(manifest, job["target"])

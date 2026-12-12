@@ -37,6 +37,15 @@
         <button class="btn" type="submit">Add project</button>
       </form>
       </details>
+      <details id="archive-import"><summary>Reopen an archive from a private manifest</summary>
+        <p class="meta">Use this after changing computers or losing your local project history. Choose a trusted manifest and the archive folder containing the ownership marker. Every included file will be read and checked before restore becomes available.</p>
+        <form id="project-import" class="project-fields">
+          <label>Private manifest file<input required id="import-manifest" placeholder="Path to your manifest JSON"></label>
+          <label>Existing archive folder<input required id="import-folder" placeholder="Path to FileOrganiser-…"></label>
+          <button type="button" id="import-browse" class="btn ghost">Choose archive</button>
+          <button type="submit" class="btn">Verify and reopen</button>
+        </form>
+      </details>
       <div class="project-toolbar"><label>Saved project<select id="project-choice"><option value="">Choose a project</option></select></label><button type="button" class="btn ghost" id="project-refresh">Refresh</button><button type="button" class="btn" id="project-scan" disabled>Scan project</button><button type="button" class="btn ghost" id="project-pause" hidden>Pause operation</button></div>
       <p id="project-status" role="status">Projects are stored locally on this computer.</p>
       <div id="project-detail" hidden>

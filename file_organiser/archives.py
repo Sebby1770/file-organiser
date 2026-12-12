@@ -14,9 +14,10 @@ import shutil
 import uuid
 import fnmatch
 import getpass
+import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from .projects import ProjectStore, fingerprint, identity, now
 from .safety import (
@@ -77,8 +78,10 @@ class ArchiveService:
                 (job_id,),
             )[0]
         )
-        result["target"] = str(
-            Path(result["destination"]) / ("FileOrganiser-" + job_id)
+        result["target"] = (
+            result["destination"]
+            if result["kind"] == "imported"
+            else str(Path(result["destination"]) / ("FileOrganiser-" + job_id))
         )
         return result
 
@@ -341,6 +344,15 @@ class ArchiveService:
     def plan_digest(self, job_id):
         """Bind approval to scope and policy; this is an integrity check, not a signature."""
         job = self.job(job_id)
+        with self.store.connect() as db:
+            exclusions = db.execute(
+                "SELECT path,reason FROM exclusions WHERE job=? ORDER BY path",
+                (job_id,),
+            )
+            return self._digest(job, self.operations(job_id), exclusions)
+
+    @staticmethod
+    def _digest(job, operations, exclusions):
         digest = hashlib.sha256()
         fields = (
             "id",
@@ -357,7 +369,7 @@ class ArchiveService:
         digest.update(
             json.dumps({key: job[key] for key in fields}, sort_keys=True).encode()
         )
-        for row in self.operations(job_id):
+        for row in operations:
             digest.update(
                 json.dumps(
                     {
@@ -367,13 +379,152 @@ class ArchiveService:
                     sort_keys=True,
                 ).encode()
             )
-        with self.store.connect() as db:
-            for row in db.execute(
-                "SELECT path,reason FROM exclusions WHERE job=? ORDER BY path",
-                (job_id,),
-            ):
-                digest.update(json.dumps(dict(row), sort_keys=True).encode())
+        for row in exclusions:
+            digest.update(json.dumps(dict(row), sort_keys=True).encode())
         return digest.hexdigest()
+
+    def import_archive(
+        self,
+        manifest,
+        folder,
+        label="",
+        cancelled=lambda: False,
+        progress=lambda count: None,
+    ):
+        """Rebuild local evidence using a user-chosen root and fresh reads only."""
+        if not str(manifest).strip() or not str(folder).strip():
+            raise ValueError("Choose both a private manifest and an archive folder.")
+        root = resolved_root(Path(folder))
+        path = Path(manifest).expanduser()
+        if not path.is_file() or path.stat().st_size > 128 * 1024 * 1024:
+            raise ValueError("Choose a private manifest of at most 128 MiB.")
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            job, rows, skipped = data["job"], data["files"], data["exclusions"]
+            if (
+                data["schema"] != "file-organiser.archive-manifest.v1"
+                or not isinstance(rows, list)
+                or not rows
+                or not isinstance(skipped, list)
+                or job["files"] != len(rows)
+                or job["plan_digest"] != self._digest(job, rows, skipped)
+            ):
+                raise ValueError("Manifest contents do not match the recorded plan.")
+            owner = (
+                job["id"]
+                if job["kind"] != "imported"
+                else json.loads(job["location"])["owner"]
+            )
+            if not re.fullmatch("[0-9a-f]{32}", owner):
+                raise ValueError("Invalid archive identifier.")
+            names = set()
+            for row in rows + skipped:
+                name = row["path"]
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or name in names
+                    or "\x00" in name
+                    or "\\" in name
+                    or PureWindowsPath(name).drive
+                    or Path(name).is_absolute()
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                    or name.split("/")[0].casefold()
+                    in (".file-organiser-owner", ".file-organiser-staging")
+                ):
+                    raise ValueError("Invalid or duplicate manifest path.")
+                names.add(name)
+            for row in rows:
+                if (
+                    not re.fullmatch("[a-f0-9]{64}", row["digest"])
+                    or type(row["size"]) is not int
+                    or not 0 <= row["size"] < 2**63
+                ):
+                    raise ValueError("Invalid manifest file record.")
+            for row in skipped:
+                if not isinstance(row["reason"], str):
+                    raise ValueError("Invalid manifest exclusion.")
+        except (KeyError, TypeError, AttributeError, RecursionError) as error:
+            raise ValueError("Malformed private archive manifest.") from error
+        marker = validate_source_path(root, root / ".file-organiser-owner")
+        if marker.stat().st_size != 32 or marker.read_text(encoding="ascii") != owner:
+            raise ValueError("This archive folder does not match the manifest.")
+        with self.store.exclusive():
+            location = identity(root)
+            job_id = uuid.uuid4().hex
+            # The input never supplies a writable location, source, approval,
+            # verification time or new job ID. Re-read the archive in full.
+            for index, row in enumerate(rows, 1):
+                if cancelled():
+                    raise InterruptedError("Import cancelled.")
+                file = validate_source_path(root, root / row["path"])
+                stat = fingerprint(file)
+                if (
+                    stat[2] != row["size"]
+                    or digest_file(file, cancelled) != row["digest"]
+                ):
+                    raise ValueError("Archive verification failed for " + row["path"])
+                row["fingerprint"] = json.dumps(stat)
+                if index == 1 or index % 100 == 0:
+                    progress(index)
+            if identity(root) != location:
+                raise ValueError("Archive changed during verification.")
+            project = self.store.register(root, label or "Recovered archive")
+            stamp = now()
+            record = {
+                "id": job_id,
+                "project": project["id"],
+                "kind": "imported",
+                "source": str(root),
+                "destination": str(root),
+                "created": stamp,
+                "parent": None,
+                "expires": None,
+                "location": json.dumps({"destination": location, "owner": owner}),
+                "policy": json.dumps(
+                    {
+                        "version": 1,
+                        "excluded_files": len(skipped),
+                        "imported_plan": job["plan_digest"],
+                    }
+                ),
+            }
+            rows.sort(key=lambda row: row["path"])
+            skipped.sort(key=lambda row: row["path"])
+            plan_digest = self._digest(record, rows, skipped)
+            with self.store.connect() as db:
+                db.execute(
+                    """INSERT INTO jobs(id,project,kind,source,destination,location,created,status,approved,verified,policy,plan_digest)
+                        VALUES (:id,:project,:kind,:source,:destination,:location,:created,'verified',:created,:created,:policy,:plan_digest)""",
+                    {**record, "plan_digest": plan_digest},
+                )
+                db.executemany(
+                    "INSERT INTO operations VALUES (?,?,?,?,?,'verified')",
+                    (
+                        (
+                            job_id,
+                            row["path"],
+                            row["size"],
+                            row["fingerprint"],
+                            row["digest"],
+                        )
+                        for row in rows
+                    ),
+                )
+                db.executemany(
+                    "INSERT INTO exclusions VALUES (?,?,?)",
+                    ((job_id, row["path"], row["reason"]) for row in skipped),
+                )
+                db.execute(
+                    "INSERT INTO events(job,created,action,detail) VALUES (?,?,?,?)",
+                    (
+                        job_id,
+                        stamp,
+                        "imported",
+                        "Fresh destination SHA-256 verification",
+                    ),
+                )
+        return self.job(job_id)
 
     def _scan_files(self, scan_id):
         with self.store.connect() as db:
@@ -388,7 +539,10 @@ class ArchiveService:
             raise ValueError(
                 "Destination identity changed. Reconnect the original location."
             )
-        target = destination / ("FileOrganiser-" + job["id"])
+        imported = job["kind"] == "imported"
+        target = (
+            destination if imported else destination / ("FileOrganiser-" + job["id"])
+        )
         if target.is_symlink():
             raise ValueError("Archive directory became a symlink.")
         if create:
@@ -407,7 +561,12 @@ class ArchiveService:
                 os.fsync(handle.fileno())
             sync_directory(target)
             sync_directory(destination)
-        if not marker.is_file() or marker.read_text(encoding="utf-8") != job["id"]:
+        owner = json.loads(job["location"])["owner"] if imported else job["id"]
+        if (
+            not marker.is_file()
+            or marker.stat().st_size != 32
+            or marker.read_text(encoding="utf-8") != owner
+        ):
             raise ValueError("Archive ownership marker does not match.")
         return target
 
@@ -427,6 +586,10 @@ class ArchiveService:
     ):
         with self.store.exclusive():
             job = self.job(job_id)
+            if job["kind"] == "imported":
+                raise ValueError(
+                    "Imported archives are read-only. Prepare a restore instead."
+                )
             if job["status"] in ("planning", "planning_failed"):
                 raise ValueError("This plan is incomplete. Prepare a new plan.")
             if not job["plan_digest"] or job["plan_digest"] != self.plan_digest(job_id):

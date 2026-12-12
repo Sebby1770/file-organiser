@@ -217,7 +217,8 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
 
         def log_message(self, fmt: str, *args: object) -> None:
             if sys.stderr is not None:
-                sys.stderr.write("[app] " + (fmt % args) + "\n")
+                # Never log query strings, which can contain private search terms.
+                sys.stderr.write("[app] " + getattr(self, "command", "request") + " " + urlparse(getattr(self, "path", "")).path + "\n")
 
         def _request_authorized(self) -> bool:
             supplied = self.headers.get("X-File-Organiser-Token", "")
@@ -403,6 +404,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 "/api/organize",
                 "/api/organize/plan",
                 "/api/organize/apply",
+                "/api/organize/recover",
                 "/api/organize/undo",
                 "/api/dupes",
                 "/api/dupes/purge",
@@ -461,6 +463,21 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 return
             if route == "/api/organize/apply":
                 self._json(self._do_organize(body, action="apply"))
+                return
+            if route == "/api/organize/recover":
+                from .recovery import recover
+                with STATE.lock:
+                    root = STATE.root
+                if not root or scan_status != "done":
+                    self._json({"ok": False, "error": "Scan the interrupted folder first."})
+                    return
+                try:
+                    recovered = recover(root, body.get("transaction_id"))
+                    with STATE.lock:
+                        STATE.organize_plan = None
+                    self._json({"ok": True, "recovered": recovered})
+                except (ValueError, OSError, RuntimeError) as error:
+                    self._json({"ok": False, "error": str(error)})
                 return
             if route == "/api/organize/undo":
                 self._json(self._undo_organize(body))
@@ -716,6 +733,13 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 }
             if busy:
                 return {"ok": True, "busy": True, "pending": pending, "undo": None}
+            from .recovery import review
+            try:
+                recovery = review(root)
+            except (OSError, ValueError) as error:
+                return {"ok": False, "error": str(error)}
+            if recovery:
+                return {"ok": True, "recovery": recovery, "undo": None}
             snapshot = HistoryManager(root).peek()
             if not snapshot:
                 return {

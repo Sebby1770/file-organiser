@@ -85,12 +85,23 @@ class ProjectController:
             "subtree",
             "scan",
             "note",
+            "manifest",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
         action = body.get("action")
         project_id = body.get("project")
         job_id = body.get("job")
+        if action == "import":
+            return self.start(
+                lambda: self.archives.import_archive(
+                    body.get("manifest", ""),
+                    body.get("path", ""),
+                    body.get("label", ""),
+                    self.stop.is_set,
+                    self.progress,
+                )
+            )
         if action == "register":
             return {
                 "project": self.store.register(

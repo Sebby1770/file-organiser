@@ -22,6 +22,12 @@ def add_commands(parser):
     register.add_argument("folder", type=Path)
     register.add_argument("--label", default="")
     commands.add_parser("list")
+    recover = commands.add_parser(
+        "import-archive", help="Verify and reopen an archive using a private manifest."
+    )
+    recover.add_argument("manifest", type=Path)
+    recover.add_argument("folder", type=Path)
+    recover.add_argument("--label", default="")
     for name in ("scan", "changes", "jobs", "timeline", "snapshot"):
         item = commands.add_parser(name)
         item.add_argument("id")
@@ -86,6 +92,8 @@ def run_command(args):
     command = args.project_command
     if command == "add":
         result = store.register(args.folder, args.label)
+    elif command == "import-archive":
+        result = archive.import_archive(args.manifest, args.folder, args.label)
     elif command == "list":
         result = store.projects()
     elif command == "scan":

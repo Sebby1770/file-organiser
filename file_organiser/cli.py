@@ -989,6 +989,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .project_cli import add_commands
     add_commands(subparsers)
+    recovery = subparsers.add_parser("recover", help="Inspect an interrupted organise operation.")
+    recovery.add_argument("folder", type=Path)
+    recovery.add_argument("--apply", metavar="TRANSACTION_ID", help="Restore paths for the reviewed transaction.")
     return parser
 
 
@@ -1056,6 +1059,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "project":
             from .project_cli import run_command
             return run_command(args)
+
+        if args.command == "recover":
+            import json
+            from .recovery import recover, review
+
+            result = recover(args.folder, args.apply) if args.apply else review(args.folder)
+            print(json.dumps(result or {"message": "No pending recovery."}, indent=2))
+            return 0
 
         if args.command == "categories":
             cfg = args.config.expanduser().resolve() if args.config else None
