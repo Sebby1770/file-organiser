@@ -137,6 +137,18 @@ def test_live_local_server_rejects_rebinding_and_unauthorized_posts():
     token_match = re.search(rb'name="file-organiser-session" content="([^"]+)"', page)
     assert token_match
     token = token_match.group(1).decode("ascii")
+    for endpoint in ("", "/receipt", "/manifest", "/snapshot", "/job-files"):
+        status, _ = request("GET", "/api/projects"+endpoint, host=f"127.0.0.1:{port}")
+        assert status == 403
+    local = {"X-File-Organiser-Token": token, "Content-Type": "application/json"}
+    status, data = request("GET", "/api/projects", host=f"127.0.0.1:{port}", headers=local)
+    assert status == 200 and json.loads(data)["projects"] == []
+    status, _ = request("POST", "/api/projects", host=f"127.0.0.1:{port}",
+                        headers={**local,"Origin":"https://other.example"},body='{"action":"pause"}')
+    assert status == 403
+    status, _ = request("POST", "/api/projects", host=f"127.0.0.1:{port}",
+                        headers=local,body='{"action":"register","path":null}')
+    assert status == 400
     status, _ = request("GET", "/", host=f"attacker.example:{port}")
     assert status == 421
     status, _ = request(

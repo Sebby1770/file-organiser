@@ -18,7 +18,7 @@
     <section class="welcome" id="welcome" aria-labelledby="welcome-title">
       <div>
         <h1 id="welcome-title">Where does your<br><em>space go?</em></h1>
-        <p class="lede">Map a folder, review cleanup suggestions, and preview where your files will move. Everything stays on your device.</p>
+        <p class="lede">Map a folder, review cleanup suggestions, or make a verified archive of a finished project. Everything stays on your device.</p>
         <div class="hero-actions">
           <button class="btn" type="button" id="scan-downloads">Scan Downloads <span aria-hidden="true">↗</span></button>
           <button class="btn ghost" type="button" id="scan-computer">Scan home folder</button>
@@ -26,6 +26,59 @@
       </div>
       <div class="cover-art" aria-hidden="true"><div class="folder-back"></div><div class="sheet sheet-back"></div><div class="sheet sheet-front"></div><div class="folder-front"><i></i><i></i></div></div>
     </section>
+    <details id="project-area" class="project-area" open>
+      <summary>Projects and verified archives</summary>
+      <p class="meta">Add a project, scan its files, then review a copy plan. You can verify the archive and restore it later.</p>
+      <details id="project-setup" open><summary>Add a project</summary>
+      <form id="project-add" class="project-fields">
+        <label>Project name<input id="project-label" maxlength="120" placeholder="Client campaign"></label>
+        <label>Project folder<input id="project-root" required placeholder="Choose a project folder"></label>
+        <button type="button" class="btn ghost" id="project-browse">Choose folder</button>
+        <button class="btn" type="submit">Add project</button>
+      </form>
+      </details>
+      <div class="project-toolbar"><label>Saved project<select id="project-choice"><option value="">Choose a project</option></select></label><button type="button" class="btn ghost" id="project-refresh">Refresh</button><button type="button" class="btn" id="project-scan" disabled>Scan project</button><button type="button" class="btn ghost" id="project-pause" hidden>Pause operation</button></div>
+      <p id="project-status" role="status">Projects are stored locally on this computer.</p>
+      <div id="project-detail" hidden>
+        <nav class="sections" aria-label="Project sections"><a href="#project-location">Overview</a><a href="#project-inventory">Changes</a><a href="#project-plan">Archive</a><a href="#project-history">Activity</a></nav>
+        <p id="project-location" class="meta"></p>
+        <details><summary>Edit project name or location</summary><form id="project-edit" class="project-fields">
+          <label>Saved name<input id="project-edit-label" maxlength="120" required></label>
+          <label>Source folder<input id="project-edit-root" required></label>
+          <button class="btn ghost" type="submit">Save project</button>
+        </form></details>
+        <div class="metrics"><div><span>Indexed files</span><strong id="project-files">—</strong></div><div><span>Logical size</span><strong id="project-bytes">—</strong></div><div><span>Scan coverage</span><strong id="project-coverage">—</strong></div></div>
+        <p id="project-observed" class="meta"></p><p id="project-exceptions" class="notice" hidden></p>
+        <button id="project-snapshot" class="btn ghost" type="button">Export aggregate snapshot for Review Kit</button>
+        <details id="project-inventory"><summary>Browse inventory and changes</summary>
+          <form id="project-subtree" class="project-fields">
+            <label>Refresh one subfolder<input id="project-relative" placeholder="Footage/Day 1" required></label>
+            <button class="btn ghost" type="submit">Refresh subfolder</button>
+          </form>
+          <label>Search relative paths<input type="search" id="project-search"></label>
+          <div class="project-table"><table><thead><tr><th>Relative path</th><th>Size</th><th>Type</th></tr></thead><tbody id="project-file-list"></tbody></table></div>
+          <div class="project-toolbar"><button type="button" class="btn ghost" id="project-prev">Previous</button><span id="project-page"></span><button type="button" class="btn ghost" id="project-next">Next</button></div>
+          <p id="project-change-note" class="meta"></p><ul id="project-changes"></ul>
+        </details>
+        <form id="project-plan" class="project-fields">
+          <label>Archive destination folder<input id="project-destination" required placeholder="Existing folder on another location"></label>
+          <label>Include file type<select id="project-category"><option value="">All file types</option></select></label>
+          <label>Exclude relative paths<input id="project-exclude" placeholder="*.tmp; cache/*"><small>Separate case-sensitive glob patterns with semicolons.</small></label>
+          <button type="button" class="btn ghost" id="destination-browse">Choose destination</button>
+          <button type="submit" class="btn" id="project-plan-button">Prepare archive plan</button>
+        </form>
+        <p class="meta">Each job creates a separate archive directory and keeps the sources. Contents are independently checked with SHA-256. Destination storage must support hard links. File metadata and empty directories are outside this copy workflow.</p>
+        <div id="project-jobs"></div>
+        <details id="project-history"><summary>Milestones and activity</summary>
+          <form id="project-milestone" class="project-fields">
+            <label>Name this scan<input id="milestone-label" maxlength="120" placeholder="Client delivery"></label>
+            <label>Private notes<input id="milestone-note" maxlength="2000"></label>
+            <button class="btn ghost" type="submit">Save milestone</button>
+          </form>
+          <ol id="project-timeline"></ol><h3>Recent operations</h3><ol id="project-events"></ol>
+        </details>
+      </div>
+    </details>
     <form class="pathbar" id="path-form">
       <label for="path">Scan location</label>
       <input id="path" type="text" spellcheck="false" placeholder="Enter a folder path" required>
@@ -93,5 +146,6 @@
   <script src="/workspace.js"></script>
   <script src="/duplicate_review.js"></script>
   <script src="/app.js"></script>
+  <script src="/projects.js"></script>
 </body>
 </html>

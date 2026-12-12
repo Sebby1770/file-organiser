@@ -1,0 +1,163 @@
+"""Authenticated local project endpoints and cancellable background work."""
+
+from __future__ import annotations
+
+import threading
+import uuid
+from .projects import ProjectStore
+from .archives import ArchiveService
+
+
+class ProjectController:
+    def __init__(self):
+        self.store = ProjectStore()
+        self.archives = ArchiveService(self.store)
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+        self.task = {"status": "idle"}
+        try:
+            with self.store.exclusive():
+                self.store.execute(
+                    "UPDATE scans SET status='interrupted' WHERE status='running'"
+                )
+                self.store.execute(
+                    "UPDATE jobs SET status='planning_failed',error='Planning interrupted; prepare a new plan.' WHERE status='planning'"
+                )
+                self.store.execute(
+                    "UPDATE jobs SET status='interrupted',verified=NULL,error='Operation interrupted; review and resume.' WHERE status IN ('running','verifying')"
+                )
+        except ValueError:
+            pass  # Another desktop/CLI process owns the operation lock.
+
+    def progress(self, count):
+        with self.lock:
+            self.task["observed"] = count
+
+    def start(self, action):
+        with self.lock:
+            if self.task["status"] == "running":
+                raise ValueError("Wait for the current project operation or pause it.")
+            task_id = uuid.uuid4().hex
+            self.stop.clear()
+            self.task = {"id": task_id, "status": "running"}
+
+        def worker():
+            try:
+                result = action()
+                outcome = {"id": task_id, "status": "complete", "result": result}
+            except Exception as error:
+                outcome = {"id": task_id, "status": "error", "error": str(error)}
+            with self.lock:
+                self.task = outcome
+
+        threading.Thread(target=worker, daemon=True).start()
+        return {"task": self.task.copy()}
+
+    def get(self, query):
+        project_id = query.get("project")
+        with self.lock:
+            task = self.task.copy()
+        result = {"projects": self.store.projects(), "task": task}
+        if project_id:
+            result["project"] = self.store.project(project_id)
+            result["inventory"] = self.store.files(
+                project_id, query.get("search", ""), int(query.get("offset", "0"))
+            )
+            result["changes"] = self.store.changes(project_id)
+            result["jobs"] = self.archives.jobs(project_id)
+            result["timeline"] = self.store.timeline(project_id)
+            result["activity"] = self.store.query(
+                """SELECT e.created,e.action,e.detail,j.kind,e.job
+                FROM events e JOIN jobs j ON j.id=e.job WHERE j.project=? ORDER BY e.seq DESC LIMIT 100""",
+                (project_id,),
+            )
+        return result
+
+    def post(self, body):
+        for key in (
+            "action",
+            "project",
+            "job",
+            "path",
+            "label",
+            "destination",
+            "plan_digest",
+            "subtree",
+            "scan",
+            "note",
+        ):
+            if key in body and not isinstance(body[key], str):
+                raise ValueError(f"{key} must be text.")
+        action = body.get("action")
+        project_id = body.get("project")
+        job_id = body.get("job")
+        if action == "register":
+            return {
+                "project": self.store.register(
+                    body.get("path", ""), body.get("label", "")
+                )
+            }
+        if action == "edit":
+            return {
+                "project": self.store.update_project(
+                    project_id, body.get("label", ""), body.get("path")
+                ),
+                "message": "Project updated. Scan again after changing locations.",
+            }
+        if action == "milestone":
+            self.store.milestone(
+                project_id,
+                body.get("scan"),
+                body.get("label", ""),
+                body.get("note", ""),
+            )
+            return {"message": "Milestone saved locally."}
+        if action == "pause":
+            self.stop.set()
+            return {
+                "message": "Pause requested. The current file operation will stop at a checkpoint."
+            }
+        if action == "scan":
+            return self.start(
+                lambda: self.store.scan(
+                    project_id,
+                    self.stop.is_set,
+                    subtree=body.get("subtree"),
+                    progress=self.progress,
+                )
+            )
+        if action == "plan":
+            return self.start(
+                lambda: self.archives.plan(
+                    project_id,
+                    body.get("destination", ""),
+                    body.get("categories"),
+                    cancelled=self.stop.is_set,
+                    exclude=body.get("exclude"),
+                    progress=self.progress,
+                )
+            )
+        if action == "restore":
+            job = self.archives.job(job_id)
+            return self.start(
+                lambda: self.archives.plan(
+                    job["project"],
+                    body.get("destination", ""),
+                    parent=job_id,
+                    cancelled=self.stop.is_set,
+                    paths=body.get("paths"),
+                    progress=self.progress,
+                )
+            )
+        if action == "run":
+            return self.start(
+                lambda: self.archives.run(
+                    job_id,
+                    approve=body.get("approve") is True,
+                    cancelled=self.stop.is_set,
+                    expected_digest=body.get("plan_digest"),
+                )
+            )
+        if action == "verify":
+            return self.start(lambda: self.archives.verify(job_id, self.stop.is_set))
+        raise ValueError("Unknown project action.")

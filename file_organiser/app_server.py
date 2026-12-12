@@ -208,6 +208,9 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         STATE.organize_plan = None
         STATE.organize_busy = False
 
+    from .project_api import ProjectController
+    projects = ProjectController()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = f"FileOrganiserApp/{__version__}"
 
@@ -239,6 +242,28 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
             parsed = urlparse(self.path)
             path = parsed.path
             qs = {k: v[0] if v else "" for k, v in parse_qs(parsed.query).items()}
+            if path.startswith("/api/projects"):
+                if not self._request_authorized():
+                    self._json({"ok": False, "error": "invalid local app session"}, 403)
+                    return
+                try:
+                    if path == "/api/projects/receipt":
+                        self._download(projects.archives.receipt(qs.get("job", "")).encode(), "text/html; charset=utf-8", "archive-verification.html")
+                    elif path == "/api/projects/manifest":
+                        self._download(json.dumps(projects.archives.manifest(qs.get("job", "")),indent=2).encode(), "application/json", "private-archive-manifest.json")
+                    elif path == "/api/projects/snapshot":
+                        self._download(json.dumps(projects.store.storage_snapshot(qs.get("project", ""),qs.get("scan")),indent=2).encode(), "application/json", "storage-snapshot.json")
+                    elif path == "/api/projects/job-files":
+                        job_id = qs.get("job", "")
+                        offset = max(0,int(qs.get("offset", "0")))
+                        self._json({"ok":True, **projects.archives.review(job_id,qs.get("search",""),offset,qs.get("excluded")=="1")})
+                    elif path == "/api/projects":
+                        self._json({"ok": True, **projects.get(qs)})
+                    else:
+                        self._json({"ok": False, "error": "unknown project route"}, 404)
+                except (OSError, ValueError, TypeError) as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                return
             if path == "/api/health":
                 home = str(Path.home())
                 self._json(
@@ -357,13 +382,19 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
             raw = self.rfile.read(length) if length else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8") or "{}")
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 self._json({"error": "invalid json"}, 400)
                 return
             if not isinstance(body, dict):
                 self._json({"ok": False, "error": "JSON body must be an object"}, 400)
                 return
             route = parsed.path
+            if route == "/api/projects":
+                try:
+                    self._json({"ok": True, **projects.post(body)})
+                except (OSError, ValueError, TypeError) as error:
+                    self._json({"ok": False, "error": str(error)}, 400)
+                return
             exclusive_routes = {
                 "/api/scan",
                 "/api/trash",
@@ -865,7 +896,11 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
             self.end_headers()
             self.wfile.write(data)
 
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    class DesktopServer(ThreadingHTTPServer):
+        # A fresh browser window requests scripts and API data concurrently.
+        request_queue_size = 32
+
+    httpd = DesktopServer((host, port), Handler)
     url = f"http://{host}:{port}"
     print(f"File Organiser {__version__}  {url}")
     if open_browser:

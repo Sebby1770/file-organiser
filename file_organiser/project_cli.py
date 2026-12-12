@@ -1,0 +1,130 @@
+"""Project commands use the same persistent services as the desktop workspace."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from .projects import ProjectStore
+from .archives import ArchiveService
+
+
+def add_commands(parser):
+    group = parser.add_parser(
+        "project", help="Persistent projects, verified archives, and restores."
+    )
+    group.add_argument(
+        "--data-dir", type=Path, help="Local application database directory."
+    )
+    commands = group.add_subparsers(dest="project_command", required=True)
+    register = commands.add_parser(
+        "add", help="Register a folder as a persistent project."
+    )
+    register.add_argument("folder", type=Path)
+    register.add_argument("--label", default="")
+    commands.add_parser("list")
+    for name in ("scan", "changes", "jobs", "timeline", "snapshot"):
+        item = commands.add_parser(name)
+        item.add_argument("id")
+        if name == "scan":
+            item.add_argument(
+                "--subtree",
+                help="Refresh only a relative subfolder. Full traversal is required before archiving.",
+            )
+    edit = commands.add_parser("edit")
+    edit.add_argument("id")
+    edit.add_argument("--label", required=True)
+    edit.add_argument("--folder", type=Path)
+    review = commands.add_parser("review")
+    review.add_argument("job")
+    review.add_argument("--search", default="")
+    review.add_argument("--offset", type=int, default=0)
+    review.add_argument("--excluded", action="store_true")
+    search = commands.add_parser("files")
+    search.add_argument("id")
+    search.add_argument("--search", default="")
+    search.add_argument("--offset", type=int, default=0)
+    plan = commands.add_parser(
+        "plan", help="Hash and preview a copy plan. Sources are retained."
+    )
+    plan.add_argument("id")
+    plan.add_argument("destination", type=Path)
+    plan.add_argument("--category", action="append", dest="categories")
+    plan.add_argument(
+        "--exclude",
+        action="append",
+        help="Case-sensitive glob matching a relative path. Repeatable.",
+    )
+    restore = commands.add_parser(
+        "restore-plan", help="Prepare a restore from a verified archive job."
+    )
+    restore.add_argument("job")
+    restore.add_argument("destination", type=Path)
+    restore.add_argument(
+        "--path",
+        action="append",
+        dest="paths",
+        help="Restore only this exact manifest path. Repeatable.",
+    )
+    run = commands.add_parser("run", help="Apply or resume a reviewed archive plan.")
+    run.add_argument("job")
+    run.add_argument(
+        "--approve",
+        action="store_true",
+        help="Approve first execution of this exact persisted plan.",
+    )
+    run.add_argument(
+        "--plan-digest", help="Require the SHA-256 plan fingerprint seen during review."
+    )
+    for name in ("verify", "status", "manifest", "receipt"):
+        item = commands.add_parser(name)
+        item.add_argument("job")
+
+
+def run_command(args):
+    store = ProjectStore(args.data_dir)
+    archive = ArchiveService(store)
+    command = args.project_command
+    if command == "add":
+        result = store.register(args.folder, args.label)
+    elif command == "list":
+        result = store.projects()
+    elif command == "scan":
+        result = store.scan(args.id, subtree=args.subtree)
+    elif command == "edit":
+        result = store.update_project(args.id, args.label, args.folder)
+    elif command == "timeline":
+        result = store.timeline(args.id)
+    elif command == "snapshot":
+        result = store.storage_snapshot(args.id)
+    elif command == "review":
+        result = archive.review(args.job, args.search, args.offset, args.excluded)
+    elif command == "files":
+        result = store.files(args.id, args.search, args.offset)
+    elif command == "changes":
+        result = store.changes(args.id)
+    elif command == "jobs":
+        result = archive.jobs(args.id)
+    elif command == "plan":
+        result = archive.plan(
+            args.id, args.destination, args.categories, exclude=args.exclude
+        )
+    elif command == "restore-plan":
+        original = archive.job(args.job)
+        result = archive.plan(
+            original["project"], args.destination, parent=args.job, paths=args.paths
+        )
+    elif command == "run":
+        result = archive.run(
+            args.job, approve=args.approve, expected_digest=args.plan_digest
+        )
+    elif command == "verify":
+        result = archive.verify(args.job)
+    elif command == "status":
+        result = archive.job(args.job)
+    elif command == "manifest":
+        result = archive.manifest(args.job)
+    else:
+        print(archive.receipt(args.job))
+        return 0
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return 0

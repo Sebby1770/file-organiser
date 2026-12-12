@@ -16,6 +16,31 @@ The desktop app does not upload filenames or files. Review and Keep cannot move 
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
 
+## Verified project archives
+
+Open **Projects and verified archives** in the desktop workspace. Register a folder, scan it, then choose an existing destination outside the source tree. You can narrow the plan by file type or exclude relative paths with patterns such as `cache/*`. Review the included files, exclusions and capacity before approving. The source stays in place.
+
+Each job creates a dedicated directory. File Organiser hashes the selected files with SHA-256, stages each copy, reads it independently, publishes it without replacing an existing file, then checks the published contents. Pause and resume a job or reopen the app after interruption. Select **Verify destination** to make a fresh observation. To retrieve files, search the manifest, tick the desired files, enter a restore destination and approve the new plan. An empty selection means the entire included set.
+
+The preview is for local folders on filesystems that support hard links. It copies regular file contents, including hidden files. Empty folders, timestamps, permissions, extended attributes, resource forks and ACLs are outside the copy contract. Keep your original project and backups. Cloud placeholders may download when read. A partial scan with unreadable entries or symlinks blocks archiving. A subfolder refresh retains older observations elsewhere and requires a full scan before archiving.
+
+The **private manifest** includes paths, fingerprints, checksums and activity. The **verification report** includes the project name, counts, IDs, method and observation time. The **aggregate snapshot** contains only grouped counts, sizes, capture time, error count and format information. Project data stays in `~/.local/share/file-organiser` or `%LOCALAPPDATA%\FileOrganiser` on Windows. Set `FILE_ORGANISER_DATA_DIR` to choose another local database directory. Keep this directory backed up with the archives. Restore plans currently require the local database.
+
+The CLI uses the same database and job IDs. Replace the example paths and IDs with your own. New plans expire after seven days. Approved jobs can resume with the same ID.
+
+```bash
+python -m file_organiser project add ./campaign --label "Spring delivery"
+python -m file_organiser project scan PROJECT_ID
+python -m file_organiser project plan PROJECT_ID /Volumes/Archive --exclude '*.tmp'
+python -m file_organiser project review JOB_ID
+python -m file_organiser project review JOB_ID --excluded
+python -m file_organiser project run JOB_ID --approve --plan-digest REVIEWED_DIGEST
+python -m file_organiser project verify JOB_ID
+python -m file_organiser project receipt JOB_ID > handoff.html
+python -m file_organiser project restore-plan JOB_ID ./retrieval --path 'Final/Trailer.mov'
+python -m file_organiser project run RESTORE_JOB_ID --approve
+```
+
 ## Storage Review Kit
 
 [Try a project handoff with sample data](https://sebby1770.github.io/file-organiser/review-kit/). The separate offline kit keeps a local delivery history, compares any two milestones, checks an archive budget, plans capacity for multiple archive copies, and exports a printable HTML report without filenames or local paths. It works directly from a folder in desktop Chromium or from the desktop app’s **Export storage snapshot** action. Downloading a snapshot is explicit, and a comparison uses two scans from the same method.

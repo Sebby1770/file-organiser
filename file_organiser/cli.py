@@ -987,6 +987,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_why.add_argument("--magic", action="store_true", default=True)
     sp_why.add_argument("--smart", action="store_true", default=True)
 
+    from .project_cli import add_commands
+    add_commands(subparsers)
     return parser
 
 
@@ -1050,6 +1052,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .launch import run_desktop
 
             return run_desktop()
+
+        if args.command == "project":
+            from .project_cli import run_command
+            return run_command(args)
 
         if args.command == "categories":
             cfg = args.config.expanduser().resolve() if args.config else None

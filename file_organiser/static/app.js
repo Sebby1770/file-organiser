@@ -64,7 +64,7 @@ async function loadRoots() {
   const data = await apiFetch("/api/roots").then((r) => r.json());
   const rail = document.querySelector("#roots");
   rail.innerHTML = (data.roots || [])
-    .map((r) => `<button type="button" data-path="${esc(r.path)}">${esc(fmt(r.size))}</button>`)
+    .map((r) => `<button type="button" data-path="${esc(r.path)}">${esc(r.label)}</button>`)
     .join("");
   rail.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => {
