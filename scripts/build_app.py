@@ -35,5 +35,7 @@ args = [
 ]
 if sys.platform == "darwin":
     args.extend(["--osx-bundle-identifier", "com.sebby1770.fileorganiser"])
+elif sys.platform == "win32":
+    args.append("--onefile")
 PyInstaller.__main__.run(args)
 print("Built an unsigned evaluator app in dist/. Platform security warnings may appear.")

@@ -13,6 +13,7 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -215,7 +216,8 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         server_version = f"FileOrganiserApp/{__version__}"
 
         def log_message(self, fmt: str, *args: object) -> None:
-            sys.stderr.write("[app] " + (fmt % args) + "\n")
+            if sys.stderr is not None:
+                sys.stderr.write("[app] " + (fmt % args) + "\n")
 
         def _request_authorized(self) -> bool:
             supplied = self.headers.get("X-File-Organiser-Token", "")
@@ -899,6 +901,12 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
     class DesktopServer(ThreadingHTTPServer):
         # A fresh browser window requests scripts and API data concurrently.
         request_queue_size = 32
+
+        def server_bind(self):
+            # Loopback has already been validated. Avoid reverse DNS between
+            # binding the socket and listening on machines without DNS.
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
     httpd = DesktopServer((host, port), Handler)
     url = f"http://{host}:{port}"

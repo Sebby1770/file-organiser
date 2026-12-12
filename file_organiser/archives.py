@@ -45,13 +45,10 @@ def digest_file(path, cancelled=lambda: False):
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as handle:
         info = os.fstat(handle.fileno())
-        if [
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-        ] != before:
+        # Compare handle identity and length. Windows path and handle APIs
+        # can report different timestamp precision. Full path fingerprints
+        # are still checked before and after reading.
+        if [info.st_dev, info.st_ino, info.st_size] != before[:3]:
             raise ValueError("File identity changed before reading.")
         while True:
             if cancelled():
@@ -550,13 +547,9 @@ class ArchiveService:
         descriptor = os.open(origin, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(descriptor, "rb") as reader, part.open("xb") as writer:
             info = os.fstat(reader.fileno())
-            if [
-                info.st_dev,
-                info.st_ino,
-                info.st_size,
-                info.st_mtime_ns,
-                info.st_ctime_ns,
-            ] != json.loads(row["fingerprint"]):
+            if [info.st_dev, info.st_ino, info.st_size] != json.loads(
+                row["fingerprint"]
+            )[:3]:
                 raise ValueError("Source identity changed before copying.")
             while True:
                 if cancelled():

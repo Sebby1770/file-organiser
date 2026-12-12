@@ -1,0 +1,129 @@
+"""Run an isolated scan, archive, verify and restore through a packaged app."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def smoke(binary, root):
+    for folder in ("source", "archive", "restore"):
+        (root / folder).mkdir()
+    (root / "source" / "check.txt").write_bytes(b"fixture\n")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    headers = {"Content-Type": "application/json"}
+
+    def request(url, body=None):
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            client.request(
+                "GET" if body is None else "POST",
+                url,
+                None if body is None else json.dumps(body),
+                headers,
+            )
+            response = client.getresponse()
+            data = response.read()
+            if response.status != 200:
+                raise RuntimeError((url, response.status, data[:300]))
+            return data
+        finally:
+            client.close()
+
+    def action(**body):
+        data = json.loads(request("/api/projects", body))
+        if "task" not in data:
+            return data
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            task = json.loads(request("/api/projects"))["task"]
+            if task["status"] == "complete":
+                return task["result"]
+            if task["status"] == "error":
+                raise RuntimeError(task["error"])
+            time.sleep(0.1)
+        raise RuntimeError("Operation timed out")
+
+    env = {**os.environ, "FILE_ORGANISER_DATA_DIR": str(root / "state")}
+    process = subprocess.Popen([str(binary), "--no-browser", str(port)], env=env)
+    try:
+        deadline = time.monotonic() + 45
+        while True:
+            try:
+                page = request("/")
+                break
+            except OSError:
+                if process.poll() is not None or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        token = re.search(rb'name="file-organiser-session" content="([^"]+)"', page)
+        if (
+            not token
+            or b"project-area" not in page
+            or b"project-choice" not in request("/projects.js")
+        ):
+            raise RuntimeError("Missing packaged assets")
+        headers["X-File-Organiser-Token"] = token.group(1).decode("ascii")
+        project = action(action="register", path=str(root / "source"), label="Smoke")[
+            "project"
+        ]
+        scan = action(action="scan", project=project["id"])
+        if scan["files"] != 1:
+            raise RuntimeError("Unexpected inventory")
+        plan = action(
+            action="plan", project=project["id"], destination=str(root / "archive")
+        )
+        action(
+            action="run", job=plan["id"], approve=True, plan_digest=plan["plan_digest"]
+        )
+        verified = action(action="verify", job=plan["id"])
+        if not verified["verified"] or b"check.txt" in request(
+            "/api/projects/receipt?job=" + plan["id"]
+        ):
+            raise RuntimeError("Verification or receipt privacy check failed")
+        restore = action(
+            action="restore", job=plan["id"], destination=str(root / "restore")
+        )
+        result = action(
+            action="run",
+            job=restore["id"],
+            approve=True,
+            plan_digest=restore["plan_digest"],
+        )
+        if (
+            result["status"] != "verified"
+            or (Path(result["target"]) / "check.txt").read_bytes() != b"fixture\n"
+        ):
+            raise RuntimeError("Restored bytes differ")
+        print(
+            "Packaged desktop scan, archive, verification, receipt and restore passed."
+        )
+    finally:
+        if sys.platform == "win32":
+            # PyInstaller one-file builds use a parent bootloader process.
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False
+            )
+        else:
+            process.terminate()
+        process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    dist = Path(__file__).resolve().parents[1] / "dist"
+    name = {
+        "darwin": "FileOrganiser.app/Contents/MacOS/FileOrganiser",
+        "win32": "FileOrganiser.exe",
+    }.get(sys.platform, "FileOrganiser/FileOrganiser")
+    with tempfile.TemporaryDirectory(prefix="organiser-smoke-") as directory:
+        smoke(dist / name, Path(directory))

@@ -164,7 +164,7 @@ def test_report_json(tmp_path: Path):
     )
     data = json.loads(report.read_text(encoding="utf-8"))
     assert data["count"] == 1
-    assert data["moves"][0]["destination"].endswith("Code/a.py")
+    assert Path(data["moves"][0]["destination"]) == tmp_path / "Code" / "a.py"
 
 
 def test_skips_hidden_and_history(tmp_path: Path):
