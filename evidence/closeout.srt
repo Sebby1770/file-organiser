@@ -1,0 +1,35 @@
+1
+00:00:00,000 --> 00:00:03,800
+South Coast is a synthetic campaign.
+Five files are ready for review.
+
+2
+00:00:03,920 --> 00:00:06,400
+The credits are new and the trailer changed.
+
+3
+00:00:06,550 --> 00:00:10,000
+We deliberately damaged a copy of the credits.
+Verification caught the mismatch.
+
+4
+00:00:10,100 --> 00:00:14,200
+A second archive passed all four content checks.
+
+5
+00:00:14,300 --> 00:00:16,800
+The plan excluded a temporary render.
+
+6
+00:00:16,950 --> 00:00:20,150
+We restored the trailer and checked its contents.
+
+7
+00:00:20,300 --> 00:00:24,450
+The handoff shows the verified archive
+and the scope of the restore test.
+
+8
+00:00:24,600 --> 00:00:28,000
+The operator chooses whether to include
+the project name before sharing.

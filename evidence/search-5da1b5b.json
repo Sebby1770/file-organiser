@@ -1,0 +1,165 @@
+{
+  "schema": "file-organiser.search-benchmark.v1",
+  "commit": "5da1b5be3cfcb68be3a6d2bbc98719e4eeee31c3",
+  "core_modified": false,
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "rows": 1000000,
+  "method": "Generated metadata only. Warm database after insertion. 30 calls to ProjectStore.files, including exact counts and up to 100 records. Excludes GUI, network, filesystem traversal and content hashing.",
+  "setup_s": 3.944,
+  "index_bytes": 167157760,
+  "peak_process_rss_mib": 30.84,
+  "p95_ms": 277.924,
+  "samples": [
+    {
+      "term": "take-0000000",
+      "total": 1,
+      "ms": 96.796
+    },
+    {
+      "term": "day-33/",
+      "total": 10000,
+      "ms": 112.062
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 74.729
+    },
+    {
+      "term": "shoot-0100/",
+      "total": 1000,
+      "ms": 79.571
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 97.235
+    },
+    {
+      "term": "take-0166666",
+      "total": 1,
+      "ms": 98.085
+    },
+    {
+      "term": "day-00/",
+      "total": 10000,
+      "ms": 96.732
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 83.097
+    },
+    {
+      "term": "shoot-0266/",
+      "total": 1000,
+      "ms": 86.561
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 103.892
+    },
+    {
+      "term": "take-0333333",
+      "total": 1,
+      "ms": 120.661
+    },
+    {
+      "term": "day-66/",
+      "total": 10000,
+      "ms": 93.831
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 99.123
+    },
+    {
+      "term": "shoot-0433/",
+      "total": 1000,
+      "ms": 87.95
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 168.243
+    },
+    {
+      "term": "take-0500000",
+      "total": 1,
+      "ms": 151.999
+    },
+    {
+      "term": "day-33/",
+      "total": 10000,
+      "ms": 310.241
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 87.507
+    },
+    {
+      "term": "shoot-0600/",
+      "total": 1000,
+      "ms": 94.407
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 277.924
+    },
+    {
+      "term": "take-0666666",
+      "total": 1,
+      "ms": 99.696
+    },
+    {
+      "term": "day-00/",
+      "total": 10000,
+      "ms": 95.016
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 108.769
+    },
+    {
+      "term": "shoot-0766/",
+      "total": 1000,
+      "ms": 109.391
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 129.968
+    },
+    {
+      "term": "take-0833333",
+      "total": 1,
+      "ms": 130.374
+    },
+    {
+      "term": "day-66/",
+      "total": 10000,
+      "ms": 104.874
+    },
+    {
+      "term": "missing",
+      "total": 0,
+      "ms": 100.447
+    },
+    {
+      "term": "shoot-0933/",
+      "total": 1000,
+      "ms": 108.135
+    },
+    {
+      "term": "mov",
+      "total": 1000000,
+      "ms": 131.781
+    }
+  ]
+}

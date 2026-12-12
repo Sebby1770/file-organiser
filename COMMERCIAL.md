@@ -1,5 +1,7 @@
 # Commercial launch plan
 
+For the studio closeout experiment, use the [pilot guide and offline scorecard](evidence/PILOT.md). The [recorded demonstration](evidence/closeout.mp4) uses synthetic files. Treat the prices below and in the [studio investment plan](PRODUCT_PLAN.md) as separate offer hypotheses.
+
 File Organiser is currently an MIT-licensed source preview. Existing MIT releases cannot be retroactively made proprietary, and shipping all paid value as public MIT code makes licence enforcement weak. The commercial offer should therefore earn money through trusted delivery, convenience, continued updates, and support—not by weakening free safety rails.
 
 ## Positioning

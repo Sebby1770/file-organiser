@@ -35,6 +35,9 @@ jobs:
 
       - name: Run tests
         run: python -m pytest tests/ -q
+      - name: Replay the studio closeout demonstration
+        if: matrix.python-version == '3.12'
+        run: python scripts/demo_closeout.py ./studio-demo
       - name: Build and exercise the packaged desktop
         if: matrix.python-version == '3.12'
         run: |

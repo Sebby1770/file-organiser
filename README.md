@@ -18,6 +18,10 @@ Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/f
 
 ## Verified project archives
 
+[Watch the 28-second walkthrough](evidence/closeout.mp4) · [Inspect the measured results and failure tests](evidence/README.md) · [Run a studio pilot](evidence/PILOT.md)
+
+To try a complete synthetic handoff, run `python scripts/demo_closeout.py ./studio-demo --serve` after installing from source. It creates a fresh sample project, interrupts a transfer, detects a deliberately corrupted copy, verifies a second archive and restores one file. The example uses a separate project database.
+
 Open **Projects and verified archives** in the desktop workspace. Register a folder, scan it, then choose an existing destination outside the source tree. You can narrow the plan by file type or exclude relative paths with patterns such as `cache/*`. Review the included files, exclusions and capacity before approving. The source stays in place.
 
 Each job creates a dedicated directory. File Organiser hashes the selected files with SHA-256, stages each copy, reads it independently, publishes it without replacing an existing file, then checks the published contents. Pause and resume a job or reopen the app after interruption. Select **Verify destination** to make a fresh observation. To retrieve files, search the manifest, tick the desired files, enter a restore destination and approve the new plan. An empty selection means the entire included set.

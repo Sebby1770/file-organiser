@@ -1,5 +1,7 @@
 **File Organiser — product and engineering investment plan**
 
+**Implementation update, 12 December 2026.** See the [working demonstration, benchmark results, recovery tests and remaining release gates](evidence/README.md). The baseline and proposed targets below describe the original planning decision.
+
 Prepared 6 December 2026. Repository baseline 4b7a9e7, on codex/desktop-workspace-upgrade. This is a proposed roadmap. Delivery dates, prices and numerical targets below are planning hypotheses. The existing source remains MIT licensed.
 
 **1. The outcome to build toward**
