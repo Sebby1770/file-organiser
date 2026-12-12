@@ -83,16 +83,30 @@ def test_unreadable_subfolder_is_counted(tmp_path, monkeypatch):
     assert not result["empty_dirs"]
 
 
-def test_space_estimates_include_all_stale_files_and_exclude_overlap(tmp_path):
+def test_space_estimates_include_all_stale_files_and_exclude_overlap(tmp_path, monkeypatch):
+    import os
+
     from file_organiser.advise import build_advice
 
+    # Freshly written mtimes can be ahead of time.time() on Windows.
+    cutoff = 1_700_000_000
+    monkeypatch.setattr("file_organiser.disk.time.time", lambda: cutoff + 86400)
     cache = tmp_path / "node_modules"
     cache.mkdir()
-    (cache / "bytecode.pyc").write_bytes(b"abc")
+    bytecode = cache / "bytecode.pyc"
+    bytecode.write_bytes(b"abc")
+    os.utime(bytecode, (cutoff, cutoff))
     for index in range(55):
-        (tmp_path / f"{index}.bin").write_bytes(b"x")
-    result, _ = scan_usage(tmp_path, stale_min_bytes=1, stale_days=0)
+        path = tmp_path / f"{index}.bin"
+        path.write_bytes(b"x")
+        os.utime(path, (cutoff - 2, cutoff - 2))
+    recent = tmp_path / "recent.bin"
+    recent.write_bytes(b"newer")
+    os.utime(recent, (cutoff + 2, cutoff + 2))
+
+    result, _ = scan_usage(tmp_path, stale_min_bytes=1, stale_days=1)
     assert len(result["stale"]) == 50
     assert result["waste"]["stale"] == 58
-    assert result["waste"]["total"] == result["size"] == 58
+    assert result["waste"]["total"] == 58
+    assert result["size"] == 63
     assert build_advice(result)["summary"]["delete_bytes"] == 3
