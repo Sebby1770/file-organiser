@@ -16,6 +16,47 @@ The desktop app does not upload filenames or files. Review and Keep cannot move 
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
 
+## Verified project archives
+
+[Watch the 28-second walkthrough](evidence/closeout.mp4) · [Inspect the measured results and failure tests](evidence/README.md) · [Run a studio pilot](evidence/PILOT.md)
+
+To try a complete synthetic handoff, run `python scripts/demo_closeout.py ./studio-demo --serve` after installing from source. It creates a fresh sample project, interrupts a transfer, detects a deliberately corrupted copy, verifies a second archive and restores one file. The example uses a separate project database.
+
+Open **Projects and verified archives** in the desktop workspace. Register a folder, scan it, then choose an existing destination outside the source tree. You can narrow the plan by file type or exclude relative paths with patterns such as `cache/*`. Review the included files, exclusions and capacity before approving. The source stays in place.
+
+Each job creates a dedicated directory. File Organiser hashes the selected files with SHA-256, stages each copy, reads it independently, publishes it without replacing an existing file, then checks the published contents. Pause and resume a job or reopen the app after interruption. Select **Verify destination** to make a fresh observation. To retrieve files, search the manifest, tick the desired files, enter a restore destination and approve the new plan. An empty selection means the entire included set.
+
+The preview is for local folders on filesystems that support hard links. It copies regular file contents, including hidden files. Empty folders, timestamps, permissions, extended attributes, resource forks and ACLs are outside the copy contract. Keep your original project and backups. Cloud placeholders may download when read. A partial scan with unreadable entries or symlinks blocks archiving. A subfolder refresh retains older observations elsewhere and requires a full scan before archiving.
+
+The **private manifest** includes paths, fingerprints, checksums and activity. The **verification report** includes the project name, counts, IDs, method and observation time. The **aggregate snapshot** contains only grouped counts, sizes, capture time, error count and format information. Project data stays in `~/.local/share/file-organiser` or `%LOCALAPPDATA%\FileOrganiser` on Windows. Set `FILE_ORGANISER_DATA_DIR` to choose another local database directory. Back it up while File Organiser is closed.
+
+Save the private manifest separately from the archive. To recover without the original database, choose **Reopen an archive from a private manifest** or run `python -m file_organiser project import-archive private.json /path/to/FileOrganiser-ID`. Keep the hidden ownership marker inside the archive. The importer accepts trusted manifests up to 128 MiB, checks their internal consistency and reads each included file again. The manifest is unsigned. Its checksum cannot establish the author's identity.
+
+## Interrupted Organise or Undo operations
+
+Reopen the same working folder on the original computer with the same data directory. Choose **File tools → Organise** to inspect the proposed recovery. From the CLI, run `python -m file_organiser recover FOLDER` to preview, then `python -m file_organiser recover FOLDER --apply TRANSACTION_ID` after reviewing the paths. The journal is kept under the local data directory in `pending`. If history was already committed, recovery clears the pending record. Otherwise it reverses the interrupted changes and retains interrupted copies in `.file-organiser/recovered`. Conflicts, missing backups, damaged journals or changed files may need manual review. Leave all versions in place while investigating.
+
+The CLI uses the same database and job IDs. Replace the example paths and IDs with your own. New plans expire after seven days. Approved jobs can resume with the same ID.
+
+```bash
+python -m file_organiser project add ./campaign --label "Spring delivery"
+python -m file_organiser project scan PROJECT_ID
+python -m file_organiser project plan PROJECT_ID /Volumes/Archive --exclude '*.tmp'
+python -m file_organiser project review JOB_ID
+python -m file_organiser project review JOB_ID --excluded
+python -m file_organiser project run JOB_ID --approve --plan-digest REVIEWED_DIGEST
+python -m file_organiser project verify JOB_ID
+python -m file_organiser project receipt JOB_ID > handoff.html
+python -m file_organiser project restore-plan JOB_ID ./retrieval --path 'Final/Trailer.mov'
+python -m file_organiser project run RESTORE_JOB_ID --approve
+```
+
+## Storage Review Kit
+
+[Try a project handoff with sample data](https://sebby1770.github.io/file-organiser/review-kit/). The separate offline kit keeps a local delivery history, compares any two milestones, checks an archive budget, plans capacity for multiple archive copies, and exports a printable HTML report without filenames or local paths. It works directly from a folder in desktop Chromium or from the desktop app’s **Export storage snapshot** action. Downloading a snapshot is explicit, and a comparison uses two scans from the same method.
+
+Build the standalone delivery ZIP with `python3 scripts/build_review_kit.py`, extract it and open **Storage Review Kit.html**. It includes a worked three-delivery project, example snapshots, a quick start and the licence. See the [seller setup](review-kit/SELLER.md) for delivery and checkout configuration.
+
 ## Current distribution status
 
 The website checks GitHub Releases live. Do not assume a packaged download exists merely because CI built an artifact.
@@ -44,9 +85,9 @@ Do **not** run `pip install file-organizer`: that US-spelled PyPI name belongs t
 ## Desktop workflow
 
 1. Choose Downloads, your home folder, or another folder.
-2. Read the reason on every Delete / Review / Keep row.
-3. Use the map and inspector to understand space, not as an automatic deletion score.
-4. Select only Delete rows you recognise and confirm the OS Trash move.
+2. Check the folder overview for scanned size, file count, free space, and unreadable items. Stopping a scan discards its partial results.
+3. Explore the map by clicking segments or by opening **Folder contents** with the keyboard.
+4. Search the advice board by name, path, or reason and sort by size or name. Delete starts with nothing selected. Review the complete list of selected paths before confirming the move to Trash.
 5. Verify Trash before emptying it. Emptying Trash is a separate and potentially irreversible action.
 
 “Scan my home folder” means readable home-folder content, not a raw whole-disk scan. Most hidden personal directories are skipped; recognised cache directories are included. Permission errors and files changing during a scan can make totals incomplete.
@@ -57,7 +98,7 @@ Do **not** run `pip install file-organizer`: that US-spelled PyPI name belongs t
 - Explainable Delete / Review / Keep advice.
 - Protected-path locks enforced by the local server.
 - Per-launch API token, loopback Host enforcement, exact-Origin checks, restrictive browser headers, and JSON-only mutations.
-- Duplicate hashing with an explicit keeper and immediate pre-action revalidation.
+- Duplicate comparison by content, with relative paths, a selectable keeper, and individual Trash selections. Choose a minimum size under **File tools → Duplicates**, then click **Find duplicates**. Hard-linked paths count as one copy. Only Delete-list files with a single hard link can be selected. Desktop searches leave no hash cache in the scanned folder.
 - Content-fingerprinted desktop organisation: preview and apply are bound to the exact same single-use plan, with all-or-nothing rollback and guarded in-app undo.
 - Read-only clutter audit: loose files, copy-like names, stale loose files, and category rules that claim the same extension. `audit --preview` and the desktop Clutter tab add a dry-run tidy list. Nothing is moved.
 - Explicit local JSON and CSV scan-report export.
@@ -86,7 +127,7 @@ python3 -m file_organiser duplicates ~/Downloads
 python3 -m file_organiser doctor
 ```
 
-Dry-run is the default for destructive CLI workflows. CLI flags can expose actions beyond the guarded desktop interface; read `--help` before applying them.
+For duplicate cleanup, preview explicitly with `duplicates FOLDER --delete-dupes --trash --dry-run`. Removing `--dry-run` requests OS Trash and returns an error if Trash is unavailable. The command rechecks file contents before removal and preserves files with multiple hard links. CLI flags can expose actions beyond the guarded desktop interface; read `--help` before applying them.
 
 ## Safe transaction workflow
 
@@ -121,7 +162,7 @@ revalidated before anything is changed.
 
 The desktop Organize tab uses the same engine in its strongest mode. It hashes
 the proposed files, holds the reviewed plan only in the local app session, and
-applies it by an opaque single-use plan id. It never rebuilds a different plan
+applies it by an opaque single-use plan id. The preview shows both the current location and destination for every move, with paging for larger plans. It never rebuilds a different plan
 after confirmation. The latest transaction appears with an Undo button only
 when its files still match the recorded post-apply fingerprints; a changed file
 disables undo and explains why.

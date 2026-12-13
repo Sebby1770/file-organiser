@@ -829,7 +829,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "With --delete-dupes, move duplicates to the OS trash "
             "(requires: pip install file-organiser[trash]). "
-            "Falls back to permanent delete with a warning if unavailable."
+            "Stops if Trash is unavailable."
         ),
     )
     sp_dup.add_argument(
@@ -987,6 +987,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_why.add_argument("--magic", action="store_true", default=True)
     sp_why.add_argument("--smart", action="store_true", default=True)
 
+    from .project_cli import add_commands
+    add_commands(subparsers)
+    recovery = subparsers.add_parser("recover", help="Inspect an interrupted organise operation.")
+    recovery.add_argument("folder", type=Path)
+    recovery.add_argument("--apply", metavar="TRANSACTION_ID", help="Restore paths for the reviewed transaction.")
     return parser
 
 
@@ -1050,6 +1055,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .launch import run_desktop
 
             return run_desktop()
+
+        if args.command == "project":
+            from .project_cli import run_command
+            return run_command(args)
+
+        if args.command == "recover":
+            import json
+            from .recovery import recover, review
+
+            result = recover(args.folder, args.apply) if args.apply else review(args.folder)
+            print(json.dumps(result or {"message": "No pending recovery."}, indent=2))
+            return 0
 
         if args.command == "categories":
             cfg = args.config.expanduser().resolve() if args.config else None
@@ -1469,7 +1486,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         parser.print_help()
         return 1
 
-    except FileNotFoundError as e:
+    except OSError as e:
         console.print(f"[red]Error:[/red] {e}")
         return 1
     except ValueError as e:

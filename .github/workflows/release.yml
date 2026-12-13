@@ -41,6 +41,8 @@ jobs:
           python -m pytest -q
       - name: Build app
         run: python scripts/build_app.py
+      - name: Verify the packaged desktop workflow
+        run: python scripts/smoke_app.py
       - name: Package macOS runner build
         if: matrix.platform == 'macos'
         run: |

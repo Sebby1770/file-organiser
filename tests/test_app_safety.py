@@ -137,6 +137,18 @@ def test_live_local_server_rejects_rebinding_and_unauthorized_posts():
     token_match = re.search(rb'name="file-organiser-session" content="([^"]+)"', page)
     assert token_match
     token = token_match.group(1).decode("ascii")
+    for endpoint in ("", "/receipt", "/manifest", "/snapshot", "/job-files", "/report-preview"):
+        status, _ = request("GET", "/api/projects"+endpoint, host=f"127.0.0.1:{port}")
+        assert status == 403
+    local = {"X-File-Organiser-Token": token, "Content-Type": "application/json"}
+    status, data = request("GET", "/api/projects", host=f"127.0.0.1:{port}", headers=local)
+    assert status == 200 and json.loads(data)["projects"] == []
+    status, _ = request("POST", "/api/projects", host=f"127.0.0.1:{port}",
+                        headers={**local,"Origin":"https://other.example"},body='{"action":"pause"}')
+    assert status == 403
+    status, _ = request("POST", "/api/projects", host=f"127.0.0.1:{port}",
+                        headers=local,body='{"action":"register","path":null}')
+    assert status == 400
     status, _ = request("GET", "/", host=f"attacker.example:{port}")
     assert status == 421
     status, _ = request(
@@ -171,3 +183,39 @@ def test_live_local_server_rejects_rebinding_and_unauthorized_posts():
         body="{}",
     )
     assert status == 200
+
+
+def test_scan_does_not_offer_empty_markers_or_folders_for_trash(tmp_path):
+    from file_organiser.advise import build_advice
+    from file_organiser.disk import scan_usage
+
+    marker = tmp_path / "project.marker"
+    marker.touch()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    advice = build_advice(scan_usage(tmp_path)[0])
+    assert {row["name"] for row in advice["review"]} == {"empty", "project.marker"}
+    assert not _safe_desktop_delete(marker, advice)[0]
+    assert not _safe_desktop_delete(empty, advice)[0]
+
+
+def test_replaced_cleanup_row_cannot_authorise_another_target(tmp_path):
+    from file_organiser.advise import build_advice
+    from file_organiser.disk import scan_usage
+
+    junk = tmp_path / "Thumbs.db"
+    junk.write_text("junk")
+    personal = tmp_path / "notes.txt"
+    personal.write_text("keep")
+    advice = build_advice(scan_usage(tmp_path)[0])
+    assert _safe_desktop_delete(junk, advice)[0]
+    junk.unlink()
+    junk.mkdir()
+    assert not _safe_desktop_delete(junk, advice)[0]
+    junk.rmdir()
+    try:
+        junk.symlink_to(personal)
+    except OSError:
+        pytest.skip("creating symlinks is unavailable")
+    assert not _safe_desktop_delete(personal, advice)[0]
+    assert not _safe_desktop_delete(junk, advice)[0]
