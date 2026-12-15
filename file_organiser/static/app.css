@@ -186,43 +186,8 @@ dialog .meta { margin: 10px 0; }
 .duplicate-files input { width: 17px; height: 17px; accent-color: var(--green); }
 .duplicate-actions { align-items: center; }
 
-.project-area { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; margin: 24px 0; }
-.project-area summary { cursor: pointer; font-size: 1.15rem; font-weight: 650; }
-.project-fields, .project-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 18px 0; }
-.project-fields label { flex: 1 1 230px; }
-.project-area label { display: grid; gap: 6px; font-size: .9rem; }
-.project-area input, .project-area select { padding: 10px; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); min-width: 0; }
-.project-area table { border-collapse: collapse; width: 100%; }
-.project-area th, .project-area td { text-align: left; border-bottom: 1px solid var(--line); padding: 8px; overflow-wrap: anywhere; }
-.project-table { max-height: 360px; overflow: auto; margin: 12px 0; }
-.project-job { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
-.project-job h3 { margin: 0; }
-.project-job .job-error { color: var(--danger); overflow-wrap: anywhere; }
-#project-location { overflow-wrap: anywhere; }
-#project-changes { max-height: 220px; overflow: auto; }
-.project-area details { margin: 15px 0; }
-.project-area details summary { font-size: .98rem; }
-.project-area .metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.project-area .metrics strong { overflow-wrap: anywhere; font-size: clamp(19px,2.3vw,32px); }
-.project-area .meta, .project-area li, .project-area [role=status] { overflow-wrap: anywhere; margin: 6px 0; }
-.project-area .project-fields { align-items: center; }
-.project-area .project-fields label, .project-area .project-toolbar label { min-width: 0; }
-.project-area input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); }
-.project-job { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
-.project-job h3 { font-size: 22px; margin-bottom: 8px; }
-.project-job progress { width: 100%; accent-color: var(--green); height: 10px; }
-.project-job summary, #project-history summary { color: var(--green); }
-.project-area #project-status { font-weight: 550; color: var(--green); }
-.project-area .sections { flex-wrap: wrap; }
-.project-area ol { padding-left: 22px; }
-.project-area .project-table table { table-layout: fixed; }
 #report-preview { width: min(620px, 94vw); max-height: 90vh; overflow: auto; }
 #report-preview .meta, #report-preview table { margin: 14px 0; }
 #report-preview table { width: 100%; border-collapse: collapse; }
 #report-preview th, #report-preview td { padding: 7px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #report-preview th { width: 38%; }
-.project-area th:first-child { width: 50%; }
-.project-job th:first-child { width: 16%; }
-.project-job th:nth-child(2) { width: 46%; }
-@media(max-width: 680px) { .project-area .metrics { grid-template-columns: 1fr; } .project-area .project-toolbar label { max-width: 100%; } }
-@media(max-width:680px) { .project-area { padding: 14px; } .project-fields, .project-toolbar { align-items: stretch; } .project-area td { font-size: .8rem; } }

@@ -63,7 +63,10 @@ class ProjectController:
             result["inventory"] = self.store.files(
                 project_id, query.get("search", ""), int(query.get("offset", "0"))
             )
-            result["changes"] = self.store.changes(project_id)
+            scan = result["inventory"]["scan"]
+            result["changes"] = self.store.changes(
+                project_id, until=scan["id"] if scan else None
+            )
             result["jobs"] = self.archives.jobs(project_id)
             result["timeline"] = self.store.timeline(project_id)
             result["activity"] = self.store.query(
@@ -84,6 +87,7 @@ class ProjectController:
             "plan_digest",
             "subtree",
             "scan",
+            "since",
             "note",
             "manifest",
         ):
@@ -145,10 +149,19 @@ class ProjectController:
                     body.get("categories"),
                     cancelled=self.stop.is_set,
                     exclude=body.get("exclude"),
+                    since=body.get("since"),
+                    expected_scan=body.get("scan"),
                     progress=self.progress,
                 )
             )
         if action == "restore":
+            if body.get("all_files") is True:
+                if "paths" in body:
+                    raise ValueError(
+                        "Choose selected files or the full archive, not both."
+                    )
+            elif not isinstance(body.get("paths"), list) or not body["paths"]:
+                raise ValueError("Select files or explicitly choose the full archive.")
             job = self.archives.job(job_id)
             return self.start(
                 lambda: self.archives.plan(
@@ -161,6 +174,8 @@ class ProjectController:
                 )
             )
         if action == "run":
+            if not body.get("plan_digest"):
+                raise ValueError("Review the plan fingerprint before copying.")
             return self.start(
                 lambda: self.archives.run(
                     job_id,

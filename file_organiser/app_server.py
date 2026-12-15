@@ -261,6 +261,12 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                         self._download(json.dumps(projects.archives.manifest(qs.get("job", "")),indent=2).encode(), "application/json", "private-archive-manifest.json")
                     elif path == "/api/projects/snapshot":
                         self._download(json.dumps(projects.store.storage_snapshot(qs.get("project", ""),qs.get("scan")),indent=2).encode(), "application/json", "storage-snapshot.json")
+                    elif path == "/api/projects/changes":
+                        changes = projects.store.changes(
+                            qs.get("project", ""), qs.get("since"), qs.get("until"),
+                            qs.get("search", ""), qs.get("kind", ""), int(qs.get("offset", "0")),
+                        )
+                        self._json({"ok": True, **changes})
                     elif path == "/api/projects/job-files":
                         job_id = qs.get("job", "")
                         offset = max(0,int(qs.get("offset", "0")))
