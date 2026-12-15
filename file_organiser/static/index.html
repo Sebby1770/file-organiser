@@ -7,14 +7,160 @@
   <title>File Organiser</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/studio.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to workspace</a>
   <header class="top"><div class="top-inner">
     <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span> File Organiser</a>
+    <nav class="modes" aria-label="Workspace">
+      <button id="storage-mode" aria-pressed="true">Storage cleanup</button>
+      <button id="project-mode" aria-pressed="false">Projects</button>
+    </nav>
     <span class="local"><i></i> Local workspace</span>
   </div></header>
   <main id="main">
+    <section id="project-area" class="project-area" aria-label="Projects and verified archives" hidden>
+      <div class="library">
+        <label class="chooser">Project
+          <select id="project-choice" aria-label="Saved project"><option value="">Choose a project</option></select>
+        </label>
+        <button id="project-refresh" class="btn ghost" type="button">Refresh</button>
+        <div class="spacer"></div>
+        <button type="button" class="quiet" data-dialog="archive-import">Reopen archive</button>
+        <button type="button" class="btn ghost" data-dialog="project-setup">+ New project</button>
+      </div>
+      <div id="project-notice" hidden>
+        <p id="project-status" role="status"></p>
+        <button type="button" class="btn ghost" id="project-pause" hidden>Pause operation</button>
+      </div>
+      <section class="welcome" id="empty-project">
+        <div><p class="kicker">Project library</p>
+          <h1>From working folder<br>to <em>verified copy.</em></h1>
+          <p class="lede">Choose a folder to track changes, prepare an archive and restore individual files. Your originals stay in place.</p>
+          <div class="hero-actions">
+            <button class="btn" type="button" data-dialog="project-setup">Add a project</button>
+            <button type="button" class="btn ghost" data-dialog="archive-import">Reopen an archive</button>
+          </div>
+        </div>
+        <div class="cover-art" aria-hidden="true"><div class="folder-back"></div><div class="sheet sheet-back"></div><div class="sheet sheet-front"></div><div class="folder-front"><i></i><i></i></div></div>
+      </section>
+      <div id="project-detail" hidden>
+        <header class="studio-head">
+          <div>
+            <h1 id="project-name"></h1>
+            <div class="root-line"><span class="meta" id="project-location"></span><button type="button" class="quiet" data-dialog="project-settings">Edit</button></div>
+          </div>
+          <div class="studio-actions">
+            <button type="button" class="btn ghost" id="project-scan" disabled>Scan project</button>
+            <button type="button" class="btn" data-view="archives" id="start-archive">Prepare archive</button>
+          </div>
+        </header>
+        <nav id="studio-nav" aria-label="Project sections">
+          <button data-view="overview" aria-pressed="true">Overview</button>
+          <button data-view="inventory">Files</button>
+          <button data-view="changes">Changes</button>
+          <button data-view="archives">Archives &amp; restores</button>
+          <button data-view="activity">Activity</button>
+        </nav>
+        <p id="project-exceptions" class="notice" hidden></p>
+        <section data-panel="overview">
+          <div class="first-scan sheet-card" id="scan-first" hidden>
+            <div><h2>Build your first inventory</h2><p class="meta">Scan filenames, sizes and dates locally. A second scan lets you compare what changed.</p></div>
+            <button class="btn" id="first-scan-button">Scan this folder</button>
+          </div>
+          <div class="dashboard" id="dashboard">
+            <section class="sheet-card">
+              <header class="card-title"><h2>File breakdown</h2><span class="chip" id="project-coverage"></span></header>
+              <div class="composition">
+                <div class="chart"><svg id="type-chart" viewBox="0 0 140 140" aria-hidden="true"></svg>
+                  <div><strong id="project-bytes"></strong><span id="project-files"></span></div>
+                </div>
+                <ul id="type-key"></ul>
+              </div>
+              <footer class="card-foot"><p class="meta" id="project-observed"></p><button class="quiet" data-view="inventory">Browse files →</button></footer>
+            </section>
+            <section class="sheet-card">
+              <header class="card-title"><h2>Since last scan</h2><span id="change-growth" class="chip"></span></header>
+              <div id="change-highlights"></div>
+              <footer class="card-foot"><p id="change-range" class="meta"></p><button class="quiet" data-view="changes">Compare scans →</button></footer>
+            </section>
+          </div>
+          <section class="sheet-card recent">
+            <header class="card-title"><h2>Recent copies</h2><div class="studio-actions"><button class="quiet" id="attention-jobs" hidden></button><button class="quiet" data-view="archives">All jobs →</button></div></header>
+            <div id="recent-list"></div>
+          </section>
+        </section>
+        <section data-panel="inventory" class="sheet-card" hidden>
+          <header class="card-title"><h2>Project files</h2><button id="project-snapshot" class="btn ghost" type="button">Export Review Kit snapshot</button></header>
+          <div class="project-toolbar">
+            <label>Search relative paths<input type="search" id="project-search" placeholder="Search all indexed files"></label>
+            <form id="project-subtree" class="studio-actions">
+              <label>Refresh one subfolder<input id="project-relative" placeholder="Footage/Day 1" required></label>
+              <button class="btn ghost" type="submit">Refresh subfolder</button>
+            </form>
+          </div>
+          <div class="project-table"><table><thead><tr><th>Relative path</th><th>Size</th><th>Type</th></tr></thead><tbody id="project-file-list"></tbody></table></div>
+          <div class="pager"><button type="button" class="btn ghost" id="project-prev">Previous</button><span id="project-page"></span><button type="button" class="btn ghost" id="project-next">Next</button></div>
+        </section>
+        <section data-panel="changes" class="sheet-card" hidden>
+          <header class="card-title"><h2>Compare scans</h2><button class="btn" id="archive-changes" hidden>Archive changes</button></header>
+          <div class="project-fields" id="comparison-inputs">
+            <label>From<select id="change-from"></select></label>
+            <label>To<select id="change-to"></select></label>
+          </div>
+          <p id="project-change-note" class="meta" role="status"></p>
+          <div id="comparison-results" hidden>
+            <div class="project-toolbar">
+              <label>Find changes<input type="search" id="change-search" placeholder="Search by relative path"></label>
+              <label>Show<select id="change-kind"><option value="">All changes</option><option value="added">Added</option><option value="metadata changed">Changed</option><option value="removed">Removed</option></select></label>
+              <p class="meta" id="change-total"></p>
+            </div>
+            <div class="project-table"><table class="change-table"><thead><tr><th>Path</th><th>Change</th><th>Before</th><th>After</th></tr></thead><tbody id="project-changes"></tbody></table></div>
+            <div class="pager"><button class="btn ghost" id="change-prev">Previous</button><span id="change-page"></span><button class="btn ghost" id="change-next">Next</button></div>
+          </div>
+        </section>
+        <section data-panel="archives" hidden>
+          <section class="sheet-card" id="planner">
+            <header class="card-title"><h2>Prepare an archive</h2><span class="chip">Originals retained</span></header>
+            <p class="meta" id="archive-requirements"></p>
+            <form id="project-plan">
+              <div class="project-fields">
+                <label>Archive scope<select id="project-since"><option value="">All current files</option></select></label>
+                <label>Include file type<select id="project-category"><option value="">All file types</option></select></label>
+                <label>Exclude relative paths<input id="project-exclude" placeholder="*.tmp; Cache/*"></label>
+              </div>
+              <p id="scope-warning" class="notice" hidden></p>
+              <div class="project-toolbar">
+                <label>Archive destination folder<input id="project-destination" required placeholder="Existing folder outside this project"></label>
+                <button type="button" class="btn ghost" id="destination-browse">Choose destination</button>
+                <button type="submit" class="btn" id="project-plan-button">Prepare archive plan</button>
+              </div>
+              <p class="meta">Separate case-sensitive exclusions with semicolons. Review the plan before copying. Each copy uses a new folder on storage supporting hard links. SHA-256 checks cover contents only. Empty directories and metadata are excluded.</p>
+            </form>
+          </section>
+          <div class="jobs-head"><h2>Archives &amp; restores</h2><label>Show jobs<select id="job-filter"><option value="">All jobs</option><option value="review">Needs attention</option><option value="planned">Awaiting approval</option><option value="verified">Verified</option><option value="restore">Restores</option></select></label></div>
+          <div id="project-jobs"></div>
+          <p id="jobs-empty" class="meta">No jobs match this view.</p>
+        </section>
+        <section data-panel="activity" id="project-history" hidden>
+          <div class="sheet-card">
+            <h2>Save the latest scan as a milestone</h2>
+            <form id="project-milestone" class="project-fields">
+              <label>Milestone name<input id="milestone-label" maxlength="120" placeholder="Client delivery"></label>
+              <label>Private notes<input id="milestone-note" maxlength="2000"></label>
+              <button class="btn" type="submit">Save milestone</button>
+            </form>
+            <p class="meta">Use milestone names to find earlier scans in Changes. Notes stay in your local project history.</p>
+          </div>
+          <div class="dashboard">
+            <section class="sheet-card"><h2>Scan history</h2><ol id="project-timeline"></ol></section>
+            <section class="sheet-card"><h2>Recent operations</h2><ol id="project-events"></ol></section>
+          </div>
+        </section>
+      </div>
+    </section>
+    <div id="storage-area">
     <section class="welcome" id="welcome" aria-labelledby="welcome-title">
       <div>
         <h1 id="welcome-title">Where does your<br><em>space go?</em></h1>
@@ -22,72 +168,11 @@
         <div class="hero-actions">
           <button class="btn" type="button" id="scan-downloads">Scan Downloads <span aria-hidden="true">↗</span></button>
           <button class="btn ghost" type="button" id="scan-computer">Scan home folder</button>
+          <button class="quiet" type="button" data-dialog="project-setup">Add a project →</button>
         </div>
       </div>
       <div class="cover-art" aria-hidden="true"><div class="folder-back"></div><div class="sheet sheet-back"></div><div class="sheet sheet-front"></div><div class="folder-front"><i></i><i></i></div></div>
     </section>
-    <details id="project-area" class="project-area" open>
-      <summary>Projects and verified archives</summary>
-      <p class="meta">Add a project, scan its files, then review a copy plan. You can verify the archive and restore it later.</p>
-      <details id="project-setup" open><summary>Add a project</summary>
-      <form id="project-add" class="project-fields">
-        <label>Project name<input id="project-label" maxlength="120" placeholder="Client campaign"></label>
-        <label>Project folder<input id="project-root" required placeholder="Choose a project folder"></label>
-        <button type="button" class="btn ghost" id="project-browse">Choose folder</button>
-        <button class="btn" type="submit">Add project</button>
-      </form>
-      </details>
-      <details id="archive-import"><summary>Reopen an archive from a private manifest</summary>
-        <p class="meta">Use this after changing computers or losing your local project history. Choose a trusted manifest and the archive folder containing the ownership marker. Every included file will be read and checked before restore becomes available.</p>
-        <form id="project-import" class="project-fields">
-          <label>Private manifest file<input required id="import-manifest" placeholder="Path to your manifest JSON"></label>
-          <label>Existing archive folder<input required id="import-folder" placeholder="Path to FileOrganiser-…"></label>
-          <button type="button" id="import-browse" class="btn ghost">Choose archive</button>
-          <button type="submit" class="btn">Verify and reopen</button>
-        </form>
-      </details>
-      <div class="project-toolbar"><label>Saved project<select id="project-choice"><option value="">Choose a project</option></select></label><button type="button" class="btn ghost" id="project-refresh">Refresh</button><button type="button" class="btn" id="project-scan" disabled>Scan project</button><button type="button" class="btn ghost" id="project-pause" hidden>Pause operation</button></div>
-      <p id="project-status" role="status">Projects are stored locally on this computer.</p>
-      <div id="project-detail" hidden>
-        <nav class="sections" aria-label="Project sections"><a href="#project-location">Overview</a><a href="#project-inventory">Changes</a><a href="#project-plan">Archive</a><a href="#project-history">Activity</a></nav>
-        <p id="project-location" class="meta"></p>
-        <details><summary>Edit project name or location</summary><form id="project-edit" class="project-fields">
-          <label>Saved name<input id="project-edit-label" maxlength="120" required></label>
-          <label>Source folder<input id="project-edit-root" required></label>
-          <button class="btn ghost" type="submit">Save project</button>
-        </form></details>
-        <div class="metrics"><div><span>Indexed files</span><strong id="project-files">—</strong></div><div><span>Logical size</span><strong id="project-bytes">—</strong></div><div><span>Scan coverage</span><strong id="project-coverage">—</strong></div></div>
-        <p id="project-observed" class="meta"></p><p id="project-exceptions" class="notice" hidden></p>
-        <button id="project-snapshot" class="btn ghost" type="button">Export aggregate snapshot for Review Kit</button>
-        <details id="project-inventory"><summary>Browse inventory and changes</summary>
-          <form id="project-subtree" class="project-fields">
-            <label>Refresh one subfolder<input id="project-relative" placeholder="Footage/Day 1" required></label>
-            <button class="btn ghost" type="submit">Refresh subfolder</button>
-          </form>
-          <label>Search relative paths<input type="search" id="project-search"></label>
-          <div class="project-table"><table><thead><tr><th>Relative path</th><th>Size</th><th>Type</th></tr></thead><tbody id="project-file-list"></tbody></table></div>
-          <div class="project-toolbar"><button type="button" class="btn ghost" id="project-prev">Previous</button><span id="project-page"></span><button type="button" class="btn ghost" id="project-next">Next</button></div>
-          <p id="project-change-note" class="meta"></p><ul id="project-changes"></ul>
-        </details>
-        <form id="project-plan" class="project-fields">
-          <label>Archive destination folder<input id="project-destination" required placeholder="Existing folder on another location"></label>
-          <label>Include file type<select id="project-category"><option value="">All file types</option></select></label>
-          <label>Exclude relative paths<input id="project-exclude" placeholder="*.tmp; cache/*"><small>Separate case-sensitive glob patterns with semicolons.</small></label>
-          <button type="button" class="btn ghost" id="destination-browse">Choose destination</button>
-          <button type="submit" class="btn" id="project-plan-button">Prepare archive plan</button>
-        </form>
-        <p class="meta">Each job creates a separate archive directory and keeps the sources. Contents are independently checked with SHA-256. Destination storage must support hard links. File metadata and empty directories are outside this copy workflow.</p>
-        <div id="project-jobs"></div>
-        <details id="project-history"><summary>Milestones and activity</summary>
-          <form id="project-milestone" class="project-fields">
-            <label>Name this scan<input id="milestone-label" maxlength="120" placeholder="Client delivery"></label>
-            <label>Private notes<input id="milestone-note" maxlength="2000"></label>
-            <button class="btn ghost" type="submit">Save milestone</button>
-          </form>
-          <ol id="project-timeline"></ol><h3>Recent operations</h3><ol id="project-events"></ol>
-        </details>
-      </div>
-    </details>
     <form class="pathbar" id="path-form">
       <label for="path">Scan location</label>
       <input id="path" type="text" spellcheck="false" placeholder="Enter a folder path" required>
@@ -149,8 +234,53 @@
         <div class="tab on" id="tab-largest"></div><div class="tab" id="tab-stale"></div><div class="tab" id="tab-cats"></div><div class="tab" id="tab-dupes"></div><div class="tab" id="tab-clutter"></div><div class="tab" id="tab-plan"></div><div class="tab" id="tab-reclaim"></div>
       </section>
     </div>
+    </div>
   </main>
+  <dialog id="project-setup" class="studio-dialog" aria-labelledby="setup-heading">
+    <h2 id="setup-heading">Add a project</h2>
+    <p class="meta">Save a local folder to track its files across scans. Choose the project itself, separate from the destination for its archives.</p>
+    <form id="project-add">
+      <label>Project name<input id="project-label" maxlength="120" placeholder="Client campaign"></label>
+      <label>Project folder<input id="project-root" required placeholder="Choose a project folder"></label>
+      <button type="button" class="btn ghost" id="project-browse">Choose folder</button>
+      <p role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="btn ghost" data-dismiss>Cancel</button><button class="btn" type="submit">Add project</button></div>
+    </form>
+  </dialog>
+  <dialog id="archive-import" class="studio-dialog" aria-labelledby="import-heading">
+    <h2 id="import-heading">Reopen an archive</h2>
+    <p class="meta">Use a trusted private manifest and a folder with its ownership marker. The app checks every included file before allowing a restore.</p>
+    <form id="project-import">
+      <label>Private manifest file<input required id="import-manifest" placeholder="Path to your manifest JSON"></label>
+      <label>Existing archive folder<input required id="import-folder" placeholder="Path to FileOrganiser-…"></label>
+      <button type="button" id="import-browse" class="btn ghost">Choose archive</button>
+      <p role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="btn ghost" data-dismiss>Cancel</button><button type="submit" class="btn">Verify and reopen</button></div>
+    </form>
+  </dialog>
+  <dialog id="project-settings" class="studio-dialog" aria-labelledby="edit-heading">
+    <h2 id="edit-heading">Project settings</h2>
+    <form id="project-edit">
+      <label>Saved name<input id="project-edit-label" maxlength="120" required></label>
+      <label>Source folder<input id="project-edit-root" required></label>
+      <p role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="btn ghost" data-dismiss>Cancel</button><button class="btn" type="submit">Save project</button></div>
+    </form>
+  </dialog>
+
   <dialog id="trash-dialog" aria-labelledby="trash-title"><form method="dialog"><h2 id="trash-title">Move selected items to Trash?</h2><p class="meta" id="trash-summary"></p><ul id="trash-paths"></ul><div class="dialog-actions"><button class="btn ghost" value="cancel" autofocus>Cancel</button><button class="btn danger" value="confirm">Move to Trash</button></div></form></dialog>
+  <dialog id="approval" aria-labelledby="approval-title">
+    <p class="eyebrow">Final review</p>
+    <h2 id="approval-title">Confirm copy</h2>
+    <p id="approval-scope" class="meta"></p>
+    <dl id="approval-detail"></dl>
+    <p class="meta">The original files stay in place. Existing files are never overwritten. Each included file is checked using SHA-256.</p>
+    <details><summary>Plan fingerprint</summary><code id="approval-digest"></code></details>
+    <div class="dialog-actions">
+      <button id="approval-back" class="btn ghost" type="button" autofocus>Go back</button>
+      <button id="approval-start" class="btn" type="button">Start copy</button>
+    </div>
+  </dialog>
   <dialog id="report-preview" aria-labelledby="report-title">
     <p class="eyebrow">Client handoff</p><h2 id="report-title">Verification report</h2>
     <p class="meta">This report omits file paths, names, operator accounts and private notes. Results apply at the recorded time. Empty folders and metadata are outside the verification scope.</p>

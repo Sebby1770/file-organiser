@@ -31,6 +31,18 @@ def add_commands(parser):
     for name in ("scan", "changes", "jobs", "timeline", "snapshot"):
         item = commands.add_parser(name)
         item.add_argument("id")
+        if name == "changes":
+            item.add_argument(
+                "--since", help="Earlier scan ID (defaults to the previous scan)."
+            )
+            item.add_argument(
+                "--until", help="Later scan ID (defaults to the latest scan)."
+            )
+            item.add_argument(
+                "--kind", choices=["added", "changed", "removed"], default=""
+            )
+            item.add_argument("--search", default="")
+            item.add_argument("--offset", type=int, default=0)
         if name == "scan":
             item.add_argument(
                 "--subtree",
@@ -53,6 +65,10 @@ def add_commands(parser):
         "plan", help="Hash and preview a copy plan. Sources are retained."
     )
     plan.add_argument("id")
+    plan.add_argument(
+        "--since",
+        help="Copy only added and metadata-changed files since this full scan ID.",
+    )
     plan.add_argument("destination", type=Path)
     plan.add_argument("--category", action="append", dest="categories")
     plan.add_argument(
@@ -109,12 +125,23 @@ def run_command(args):
     elif command == "files":
         result = store.files(args.id, args.search, args.offset)
     elif command == "changes":
-        result = store.changes(args.id)
+        result = store.changes(
+            args.id,
+            args.since,
+            args.until,
+            args.search,
+            "metadata changed" if args.kind == "changed" else args.kind,
+            args.offset,
+        )
     elif command == "jobs":
         result = archive.jobs(args.id)
     elif command == "plan":
         result = archive.plan(
-            args.id, args.destination, args.categories, exclude=args.exclude
+            args.id,
+            args.destination,
+            args.categories,
+            exclude=args.exclude,
+            since=args.since,
         )
     elif command == "restore-plan":
         original = archive.job(args.job)

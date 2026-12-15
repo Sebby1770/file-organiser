@@ -139,7 +139,11 @@ class ArchiveService:
         exclude=None,
         paths=None,
         progress=lambda count: None,
+        since=None,
+        expected_scan=None,
     ):
+        if since is not None and (parent or not isinstance(since, str) or not since):
+            raise ValueError("Choose an earlier full scan for a changes-only archive.")
         project = self.store.project(project_id)
         if not str(destination).strip():
             raise ValueError("Choose a destination folder.")
@@ -220,7 +224,18 @@ class ArchiveService:
                     raise ValueError(
                         "Run a fresh full scan of this location before archiving."
                     )
+                if expected_scan is not None and expected_scan != scan["id"]:
+                    raise ValueError(
+                        "The inventory changed. Review the latest scan first."
+                    )
                 policy["scan"] = scan["id"]
+                if since:
+                    pair = self.store.comparison_pair(project_id, since, scan["id"])
+                    if not pair or not self.store.full_pair(*pair):
+                        raise ValueError(
+                            "Choose two complete full scans of the same location."
+                        )
+                    policy["since"] = since
             selected_paths = set(paths) if paths else None
             job_id = uuid.uuid4().hex
             self.store.execute(
@@ -246,7 +261,7 @@ class ArchiveService:
                 if parent:
                     rows = self.operations(parent)
                 else:
-                    rows = self._scan_files(scan["id"])
+                    rows = self._scan_files(scan["id"], since)
                 batch, skipped = [], []
 
                 def flush():
@@ -267,6 +282,8 @@ class ArchiveService:
                     if cancelled():
                         raise InterruptedError("Plan cancelled.")
                     reason = ""
+                    if since and row["unchanged"]:
+                        reason = "Same metadata as baseline scan"
                     if (
                         categories is not None
                         and not parent
@@ -410,6 +427,9 @@ class ArchiveService:
                 or job["plan_digest"] != self._digest(job, rows, skipped)
             ):
                 raise ValueError("Manifest contents do not match the recorded plan.")
+            original_policy = json.loads(job["policy"])
+            if not isinstance(original_policy, dict):
+                raise ValueError("Invalid archive policy.")
             owner = (
                 job["id"]
                 if job["kind"] != "imported"
@@ -486,6 +506,10 @@ class ArchiveService:
                         "version": 1,
                         "excluded_files": len(skipped),
                         "imported_plan": job["plan_digest"],
+                        "changes_only": bool(
+                            original_policy.get("since")
+                            or original_policy.get("changes_only")
+                        ),
                     }
                 ),
             }
@@ -526,11 +550,16 @@ class ArchiveService:
                 )
         return self.job(job_id)
 
-    def _scan_files(self, scan_id):
+    def _scan_files(self, scan_id, since=None):
+        sql = "SELECT * FROM files WHERE scan=? ORDER BY path"
+        args = (scan_id,)
+        if since:
+            sql = """SELECT a.*, a.fingerprint=b.fingerprint AS unchanged
+                FROM files a LEFT JOIN files b ON b.scan=? AND a.path=b.path
+                WHERE a.scan=? ORDER BY a.path"""
+            args = (since, scan_id)
         with self.store.connect() as db:
-            for row in db.execute(
-                "SELECT * FROM files WHERE scan=? ORDER BY path", (scan_id,)
-            ):
+            for row in db.execute(sql, args):
                 yield dict(row)
 
     def _location(self, job, create=False):
@@ -846,6 +875,14 @@ class ArchiveService:
             ("Plan fingerprint", job["plan_digest"] or "Incomplete"),
             ("Job ID", job_id),
         ]
+        policy = json.loads(job["policy"])
+        if policy.get("since") or policy.get("changes_only"):
+            values.append(
+                (
+                    "Scope",
+                    "Added or metadata-changed files only. This is a partial archive.",
+                )
+            )
         if include_label:
             values.insert(0, ("Project", project["label"]))
         if job["parent"]:

@@ -21,6 +21,24 @@ from .safety import (
 from .scan_report import storage_snapshot
 
 
+# A missing side is NULL, distinct from a zero-length file. Keep the path
+# predicate literal so %, _ and user-supplied text are not wildcard patterns.
+_CHANGES = """
+WITH differences AS (
+    SELECT a.path, CASE WHEN b.path IS NULL THEN 'added' ELSE 'metadata changed' END AS change,
+           b.size AS before_size, a.size AS after_size
+    FROM files a LEFT JOIN files b ON b.scan=:before AND b.path=a.path
+    WHERE a.scan=:after AND (b.path IS NULL OR a.fingerprint!=b.fingerprint)
+      AND (:search='' OR instr(lower(a.path),lower(:search))>0)
+    UNION ALL
+    SELECT b.path,'removed',b.size,NULL FROM files b
+    WHERE b.scan=:before AND NOT EXISTS (
+        SELECT 1 FROM files a WHERE a.scan=:after AND a.path=b.path
+    ) AND (:search='' OR instr(lower(b.path),lower(:search))>0)
+)
+"""
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -223,16 +241,22 @@ class ProjectStore:
 
     def timeline(self, project_id):
         return self.query(
-            """SELECT s.id,s.created,s.status,m.label,m.note,d.scope,d.root
+            """SELECT s.id,s.created,s.status,m.label,m.note,d.scope,d.root,d.location
             FROM scans s LEFT JOIN milestones m ON m.scan=s.id
             LEFT JOIN scan_details d ON d.scan=s.id WHERE s.project=?
-            ORDER BY s.created DESC LIMIT 100""",
-            (project_id,),
+            AND (m.label!='' OR s.id IN (
+                SELECT id FROM scans WHERE project=? ORDER BY created DESC,rowid DESC LIMIT 100
+            ) OR s.id IN (
+                SELECT id FROM scans WHERE project=? AND status IN ('complete','partial')
+                ORDER BY created DESC,rowid DESC LIMIT 2
+            ))
+            ORDER BY s.created DESC,s.rowid DESC""",
+            (project_id, project_id, project_id),
         )
 
     def latest_scan(self, project_id):
         rows = self.query(
-            "SELECT * FROM scans WHERE project=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 1",
+            "SELECT * FROM scans WHERE project=? AND status IN ('complete','partial') ORDER BY created DESC,rowid DESC LIMIT 1",
             (project_id,),
         )
         return rows[0] if rows else None
@@ -435,35 +459,111 @@ class ProjectStore:
             )
         return {"rows": rows, "total": total, "scan": summary}
 
-    def changes(self, project_id):
-        scans = self.query(
-            "SELECT id FROM scans WHERE project=? AND status IN ('complete','partial') ORDER BY created DESC LIMIT 2",
-            (project_id,),
+    def comparison_pair(self, project_id, since=None, until=None):
+        """Resolve two finished observations in the same project, oldest first."""
+
+        def observation(scan_id, before=None):
+            condition, params = "", [project_id]
+            if scan_id is not None:
+                condition = " AND s.id=?"
+                params.append(scan_id)
+            elif before:
+                condition = " AND (s.created,s.rowid)<(?,?)"
+                params.extend((before["created"], before["seq"]))
+            rows = self.query(
+                """SELECT s.id,s.rowid AS seq,s.created,s.status,d.scope,d.root,d.location
+                FROM scans s LEFT JOIN scan_details d ON d.scan=s.id
+                WHERE s.project=? AND s.status IN ('complete','partial')"""
+                + condition
+                + " ORDER BY s.created DESC,s.rowid DESC LIMIT 1",
+                params,
+            )
+            if scan_id is not None and not rows:
+                raise ValueError("Choose a completed scan of this project.")
+            return rows[0] if rows else None
+
+        end = observation(until)
+        start = observation(since, end) if end or since is not None else None
+        if not start or not end:
+            return None
+        if (start["created"], start["seq"]) >= (end["created"], end["seq"]):
+            raise ValueError("Choose a baseline earlier than the comparison scan.")
+        return start, end
+
+    @staticmethod
+    def full_pair(start, end):
+        return bool(
+            start["location"]
+            and start["location"] == end["location"]
+            and start["root"] == end["root"]
+            and all(s["status"] == "complete" and not s["scope"] for s in (start, end))
         )
-        if len(scans) < 2:
+
+    def changes(self, project_id, since=None, until=None, search="", kind="", offset=0):
+        if kind not in ("", "added", "removed", "metadata changed"):
+            raise ValueError("Choose added, removed or metadata changed.")
+        offset = max(0, int(offset))
+        pair = self.comparison_pair(project_id, since, until)
+        if not pair:
             return {
                 "rows": [],
+                "more": False,
+                "total": 0,
+                "counts": {},
                 "message": "Complete two scans to compare observations.",
             }
-        current, previous = [row["id"] for row in scans]
-        return self._compare_generations(current, previous)
+        start, end = pair
+        before, after = start["id"], end["id"]
+        counts, net, copy_bytes = self._change_totals(before, after, search)
+        total = counts[kind] if kind else sum(counts.values())
+        rows = []
+        if offset < total:
+            rows = [
+                row.copy()
+                for row in self._change_page(before, after, search, kind, offset)
+            ]
+        full = self.full_pair(start, end)
+        return {
+            "rows": rows,
+            "total": total,
+            "counts": counts.copy(),
+            "since": before,
+            "until": after,
+            "full_pair": full,
+            "net_bytes": net,
+            "copy_bytes": copy_bytes,
+            "more": offset + len(rows) < total,
+            "message": (
+                "Compared file metadata. Matching metadata does not prove equal content."
+                if full
+                else "Partial coverage, a subfolder refresh or a different location can make changes appear incomplete. Missing paths may still exist."
+            ),
+        }
 
     @lru_cache(maxsize=16)
-    def _compare_generations(self, current, previous):
-        # Finished generations are immutable. Reuse this bounded result while
-        # the operator searches and the desktop polls background work.
-        sql = """SELECT a.path, 'added' AS change FROM files a WHERE a.scan=? AND NOT EXISTS (SELECT 1 FROM files b WHERE b.scan=? AND b.path=a.path)
-          UNION ALL SELECT b.path,'removed' FROM files b WHERE b.scan=? AND NOT EXISTS (SELECT 1 FROM files a WHERE a.scan=? AND a.path=b.path)
-          UNION ALL SELECT a.path,'metadata changed' FROM files a JOIN files b ON a.path=b.path WHERE a.scan=? AND b.scan=? AND a.fingerprint!=b.fingerprint
-          ORDER BY path LIMIT 101"""
-        rows = self.query(
-            sql, (current, previous, previous, current, current, previous)
+    def _change_page(self, before, after, search, kind, offset):
+        return self.query(
+            _CHANGES
+            + """SELECT * FROM differences
+                WHERE (:kind='' OR change=:kind)
+                ORDER BY path LIMIT 100 OFFSET :offset""",
+            dict(before=before, after=after, search=search, kind=kind, offset=offset),
         )
-        return {
-            "rows": rows[:100],
-            "more": len(rows) > 100,
-            "message": "Observed metadata differences. Inaccessible files can appear removed; content equality requires verification.",
-        }
+
+    @lru_cache(maxsize=32)
+    def _change_totals(self, before, after, search):
+        # Both generations are immutable. Keep the totals, never the file list.
+        rows = self.query(
+            _CHANGES
+            + """SELECT change,COUNT(*) AS n,
+                SUM(COALESCE(after_size,0)) AS included,
+                SUM(COALESCE(after_size,0)-COALESCE(before_size,0)) AS delta
+                FROM differences GROUP BY change""",
+            dict(before=before, after=after, search=search),
+        )
+        counts = {"added": 0, "metadata changed": 0, "removed": 0}
+        counts.update((r["change"], r["n"]) for r in rows)
+        return counts, sum(r["delta"] for r in rows), sum(r["included"] for r in rows)
 
     def event(self, job_id, action, detail=""):
         self.execute(

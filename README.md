@@ -4,7 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Know what to delete. Keep what matters.**
+**Track project changes, verify your archives and review disk cleanup locally.**
+
+![Project overview showing storage by file type, changes and recent archive checks on a sample project](evidence/project-overview.png)
+
+[Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
 
 File Organiser is a local desktop utility that scans a folder you choose and explains likely cleanup candidates in three buckets:
 
@@ -16,21 +20,33 @@ The desktop app does not upload filenames or files. Review and Keep cannot move 
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
 
+## Compare milestones
+
+Open **Projects**, add a folder and scan it. In **Activity**, name the scan and add a private note. After editing the project, scan again. The overview shows file sizes by category, additions, metadata changes, removals and recent copy results. Select a change count to inspect those paths. **Storage cleanup** still opens the folder map and cleanup tools.
+
+In **Changes**, select two scans in chronological order. Named milestones remain available beyond the 100 most recent scans. Search by literal path text and filter by change type. Results are paged in groups of 100. The net size change includes removals. The potential copy size counts the current size of added and metadata-changed files. For example, changing an 8 MiB file into a 9 MiB file increases the inventory by 1 MiB and needs 9 MiB for a new copy.
+
+[See the comparison screen](evidence/milestone-changes.png)
+
+**Archive changes** prepares a partial archive from an earlier scan to the latest full scan of the same folder. Clear comparison filters first. Choose any file-type and path exclusions in the archive plan. Inspect the exact scope, source, destination and counts before starting. The baseline is bound to the plan, and a newer scan invalidates an unapproved plan. If nothing matches, planning stops.
+
+Keep the original project and your earlier backup. Selection uses recorded filesystem metadata, including size, timestamps and file identity. A rename can appear as a removal and an addition. Files with matching metadata can still have different contents. Only included files are hashed and independently verified. Removed paths are never deleted from earlier archives. Restoring a changes-only archive retrieves just its included files. It cannot reconstruct an entire project from earlier copies.
+
 ## Verified project archives
 
 [Watch the 28-second walkthrough](evidence/closeout.mp4) · [Inspect the measured results and failure tests](evidence/README.md) · [Run a studio pilot](evidence/PILOT.md)
 
 To try a complete synthetic handoff, run `python scripts/demo_closeout.py ./studio-demo --serve` after installing from source. It creates a fresh sample project, interrupts a transfer, detects a deliberately corrupted copy, verifies a second archive and restores one file. The example uses a separate project database.
 
-Open **Projects and verified archives** in the desktop workspace. Register a folder, scan it, then choose an existing destination outside the source tree. You can narrow the plan by file type or exclude relative paths with patterns such as `cache/*`. Review the included files, exclusions and capacity before approving. The source stays in place.
+Open **Projects** in the desktop workspace. Register a folder, scan it, then choose an existing destination outside the source tree. You can narrow the plan by file type or exclude relative paths with patterns such as `cache/*`. Review the included files, exclusions and capacity before approving. The source stays in place.
 
-Each job creates a dedicated directory. File Organiser hashes the selected files with SHA-256, stages each copy, reads it independently, publishes it without replacing an existing file, then checks the published contents. Pause and resume a job or reopen the app after interruption. Select **Verify destination** to make a fresh observation. To retrieve files, search the manifest, tick the desired files, enter a restore destination and approve the new plan. An empty selection means the entire included set.
+Each job creates a dedicated directory. File Organiser hashes the selected files with SHA-256, stages each copy, reads it independently, publishes it without replacing an existing file, then checks the published contents. Pause and resume a job or reopen the app after interruption. Select **Verify destination** to make a fresh observation. To retrieve files, search the manifest, tick the desired files, enter a restore destination and approve the new plan. For a full restore, explicitly select **Restore all**. With nothing selected the desktop keeps restore disabled.
 
 The preview is for local folders on filesystems that support hard links. It copies regular file contents, including hidden files. Empty folders, timestamps, permissions, extended attributes, resource forks and ACLs are outside the copy contract. Keep your original project and backups. Cloud placeholders may download when read. A partial scan with unreadable entries or symlinks blocks archiving. A subfolder refresh retains older observations elsewhere and requires a full scan before archiving.
 
-The **private manifest** includes paths, fingerprints, checksums and activity. The **verification report** includes the project name, counts, IDs, method and observation time. The **aggregate snapshot** contains only grouped counts, sizes, capture time, error count and format information. Project data stays in `~/.local/share/file-organiser` or `%LOCALAPPDATA%\FileOrganiser` on Windows. Set `FILE_ORGANISER_DATA_DIR` to choose another local database directory. Back it up while File Organiser is closed.
+The **private manifest** includes paths, fingerprints, checksums and activity. The **verification report** includes counts, IDs, method and observation time. The desktop omits the project name unless you opt in. The CLI receipt includes it. The **aggregate snapshot** contains only grouped counts, sizes, capture time, error count and format information. Project data stays in `~/.local/share/file-organiser` or `%LOCALAPPDATA%\FileOrganiser` on Windows. Set `FILE_ORGANISER_DATA_DIR` to choose another local database directory. Back it up while File Organiser is closed.
 
-Save the private manifest separately from the archive. To recover without the original database, choose **Reopen an archive from a private manifest** or run `python -m file_organiser project import-archive private.json /path/to/FileOrganiser-ID`. Keep the hidden ownership marker inside the archive. The importer accepts trusted manifests up to 128 MiB, checks their internal consistency and reads each included file again. The manifest is unsigned. Its checksum cannot establish the author's identity.
+Save the private manifest separately from the archive. To recover without the original database, choose **Reopen archive** or run `python -m file_organiser project import-archive private.json /path/to/FileOrganiser-ID`. Keep the hidden ownership marker inside the archive. The importer accepts trusted manifests up to 128 MiB, checks their internal consistency and reads each included file again. The manifest is unsigned. Its checksum cannot establish the author's identity.
 
 ## Interrupted Organise or Undo operations
 
@@ -41,6 +57,12 @@ The CLI uses the same database and job IDs. Replace the example paths and IDs wi
 ```bash
 python -m file_organiser project add ./campaign --label "Spring delivery"
 python -m file_organiser project scan PROJECT_ID
+# After two scans, compare them or prepare a changes-only copy.
+python -m file_organiser project timeline PROJECT_ID
+python -m file_organiser project changes PROJECT_ID --since EARLIER_SCAN_ID --until LATER_SCAN_ID
+python -m file_organiser project changes PROJECT_ID --kind changed --search Trailer --offset 0
+python -m file_organiser project plan PROJECT_ID /Volumes/Archive --since EARLIER_SCAN_ID
+# Alternatively, prepare a full-scope plan with a path exclusion.
 python -m file_organiser project plan PROJECT_ID /Volumes/Archive --exclude '*.tmp'
 python -m file_organiser project review JOB_ID
 python -m file_organiser project review JOB_ID --excluded

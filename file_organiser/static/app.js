@@ -702,7 +702,7 @@ document.querySelector("#export-json").addEventListener("click", () => exportRep
 document.querySelector("#export-csv").addEventListener("click", () => exportReport("csv"));
 
 document.addEventListener("keydown", (event) => {
-  if (byId("trash-dialog").open || event.target.closest("input, textarea, select, [contenteditable=true]")) return;
+  if (byId("storage-area").hidden || document.querySelector("dialog[open]") || event.target.closest("input, textarea, select, [contenteditable=true]")) return;
   if (event.key === "Backspace") {
     event.preventDefault();
     zoomOut();
@@ -716,6 +716,7 @@ document.addEventListener("keydown", (event) => {
 document.body.addEventListener("dragover", (event) => event.preventDefault());
 document.body.addEventListener("drop", (event) => {
   event.preventDefault();
+  if (byId('storage-area').hidden || document.querySelector('dialog[open]')) return;
   const file = event.dataTransfer.files[0];
   if (file && file.path) {
     pathInput.value = file.path;

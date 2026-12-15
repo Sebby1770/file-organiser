@@ -2,7 +2,7 @@
 
 A studio can review what changed, choose a set of deliverables, approve a new archive, check it against the source digests and retrieve individual files. The evidence here uses synthetic data. It demonstrates the workflow and its failure handling. No customer adoption or sales results have been recorded.
 
-[Watch the 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
+[Project overview](project-overview.png) · [Compare milestones](milestone-changes.png) · [Watch the earlier 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
 
 ## Reproduce the demonstration
 
@@ -16,6 +16,12 @@ From a source installation, run `python scripts/demo_closeout.py ./studio-demo -
 6. Import the two JSON snapshots into the Storage Review Kit for the delivery comparison. To repeat the restore on another installation, use the private manifest and the corresponding archive directory.
 
 The video shows the resulting desktop records. The script performs the interruption and corruption before opening the browser. Only the generated demo folder is used for the demonstration. The desktop still supports choosing other local folders. Stop the server before removing the demo.
+
+## Repeat delivery
+
+The two screenshots use the same synthetic studio fixture in the updated Projects workspace. The video shows the earlier interface. In **Changes**, compare **Rough cut** to **Client delivery**. The credits are new and the trailer grew from 8 MiB to 9 MiB. Select **Archive changes** and choose the generated Archive folder. Inspect the new plan before copying. It includes two files totalling 9,437,207 bytes and omits three with matching metadata. Check the partial-archive disclosure in the report preview. Restore just the credits to the Retrieval folder and compare them with the original. The earlier archive remains separate.
+
+The [milestone tests](../tests/test_milestones.py) exercise comparisons beyond 100 changes, stale plans, invalid baselines, explicit restore scope and reimport. The [packaged app check](../scripts/smoke_app.py) exercises both a changes-only plan and a full copy through the local API.
 
 ## Measurements
 

@@ -71,6 +71,7 @@ def smoke(binary, root):
             not token
             or b"project-area" not in page
             or b"project-choice" not in request("/projects.js")
+            or b".composition" not in request("/studio.css")
         ):
             raise RuntimeError("Missing packaged assets")
         headers["X-File-Organiser-Token"] = token.group(1).decode("ascii")
@@ -80,6 +81,27 @@ def smoke(binary, root):
         scan = action(action="scan", project=project["id"])
         if scan["files"] != 1:
             raise RuntimeError("Unexpected inventory")
+        (root / "source" / "second.txt").write_bytes(b"added")
+        latest = action(action="scan", project=project["id"])
+        comparison = json.loads(
+            request(
+                "/api/projects/changes?project="
+                + project["id"]
+                + "&since="
+                + scan["id"]
+            )
+        )
+        if comparison["total"] != 1 or comparison["rows"][0]["path"] != "second.txt":
+            raise RuntimeError("Unexpected comparison")
+        partial = action(
+            action="plan",
+            project=project["id"],
+            destination=str(root / "archive"),
+            since=scan["id"],
+            scan=latest["id"],
+        )
+        if partial["files"] != 1 or partial["bytes"] != 5:
+            raise RuntimeError("Unexpected changes-only plan")
         plan = action(
             action="plan", project=project["id"], destination=str(root / "archive")
         )
@@ -92,7 +114,10 @@ def smoke(binary, root):
         ):
             raise RuntimeError("Verification or receipt privacy check failed")
         restore = action(
-            action="restore", job=plan["id"], destination=str(root / "restore")
+            action="restore",
+            job=plan["id"],
+            destination=str(root / "restore"),
+            all_files=True,
         )
         result = action(
             action="run",
