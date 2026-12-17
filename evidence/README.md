@@ -4,6 +4,14 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 [Project overview](project-overview.png) · [Compare milestones](milestone-changes.png) · [Watch the earlier 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
 
+## Rebuild a delivery
+
+Run `python scripts/demo_closeout.py ./recovery-demo --rebuild --serve` with a new folder. The demo deliberately leaves a cache file out of the first usable archive. It then identifies this single gap, copies that file separately and temporarily renames its synthetic working folder. With the original path unavailable, the app rebuilds the delivery from the two verified archives. The script restores the sample folder name and independently compares the relative paths and SHA-256 hashes of all five files. Open **Projects → Recovery** to inspect the result or read `Rebuild report.html` in the demo directory.
+
+![Recovery screen with five recorded files matched across two archives](milestone-recovery.png)
+
+The [recovery tests](../tests/test_rebuild.py) cover historical versions, conflicting hashes, missing drives, corruption, plan changes, interruption and resume. The [packaged app check](../scripts/smoke_app.py) performs a separate three-file rebuild through the local API. Renaming a test directory simulates an unavailable path. It does not test physically removing a drive during a transfer.
+
 ## Reproduce the demonstration
 
 From a source installation, run `python scripts/demo_closeout.py ./studio-demo --serve`. Choose a new folder for each run. The script refuses existing folders. It creates a private demo database, synthetic files, two aggregate Review Kit snapshots, a private manifest and a printable handoff. The sample media contains placeholder bytes.

@@ -61,6 +61,7 @@
           <button data-view="inventory">Files</button>
           <button data-view="changes">Changes</button>
           <button data-view="archives">Archives &amp; restores</button>
+          <button data-view="recovery">Recovery</button>
           <button data-view="activity">Activity</button>
         </nav>
         <p id="project-exceptions" class="notice" hidden></p>
@@ -87,7 +88,7 @@
             </section>
           </div>
           <section class="sheet-card recent">
-            <header class="card-title"><h2>Recent copies</h2><div class="studio-actions"><button class="quiet" id="attention-jobs" hidden></button><button class="quiet" data-view="archives">All jobs →</button></div></header>
+            <header class="card-title"><h2>Recent copies</h2><div class="studio-actions"><button class="quiet" id="attention-jobs" hidden></button><button class="quiet" data-view="recovery">Check recovery →</button><button class="quiet" data-view="archives">All jobs →</button></div></header>
             <div id="recent-list"></div>
           </section>
         </section>
@@ -139,9 +140,64 @@
               <p class="meta">Separate case-sensitive exclusions with semicolons. Review the plan before copying. Each copy uses a new folder on storage supporting hard links. SHA-256 checks cover contents only. Empty directories and metadata are excluded.</p>
             </form>
           </section>
-          <div class="jobs-head"><h2>Archives &amp; restores</h2><label>Show jobs<select id="job-filter"><option value="">All jobs</option><option value="review">Needs attention</option><option value="planned">Awaiting approval</option><option value="verified">Verified</option><option value="restore">Restores</option></select></label></div>
+          <div class="jobs-head"><h2>Archives &amp; restores</h2><label>Show jobs<select id="job-filter"><option value="">All jobs</option><option value="review">Needs attention</option><option value="planned">Awaiting approval</option><option value="verified">Verified</option><option value="restore">Restores</option><option value="rebuild">Rebuilds</option></select></label></div>
           <div id="project-jobs"></div>
           <p id="jobs-empty" class="meta">No jobs match this view.</p>
+        </section>
+        <section data-panel="recovery" aria-labelledby="recovery-title" hidden>
+          <header class="recovery-heading">
+            <div><h2 id="recovery-title">Milestone recovery</h2>
+              <p class="meta">Find matching files across archives, then rebuild a saved version in a new folder.</p>
+            </div>
+            <label>Saved scan<select id="recovery-scan"></select></label>
+          </header>
+          <p class="meta" role="status" id="recovery-message"></p>
+          <div id="recovery-body" hidden>
+            <div class="recovery-grid">
+              <section class="sheet-card recovery-balance">
+                <p class="eyebrow">Recorded archive coverage</p>
+                <div class="coverage-number">
+                  <strong id="recovery-percent"></strong>
+                  <span id="recovery-ratio"></span>
+                </div>
+                <svg aria-hidden="true" id="coverage-strip" viewBox="0 0 100 10" preserveAspectRatio="none"></svg>
+                <div id="coverage-counts"></div>
+                <p class="meta">Counts use saved paths and metadata. Copies can share a drive. Rebuild planning reads and checks the archived bytes.</p>
+              </section>
+              <section class="sheet-card recovery-next">
+                <header class="card-title"><h3 id="recovery-action"></h3><span id="recovery-size" class="chip"></span></header>
+                <p id="recovery-help"></p>
+                <form id="recovery-plan">
+                  <label id="recovery-destination-label" for="recovery-destination">Destination folder</label>
+                  <div class="recovery-location">
+                    <input id="recovery-destination" required placeholder="Existing folder outside this project">
+                    <button type="button" class="btn ghost" id="recovery-browse">Browse</button>
+                  </div>
+                  <button class="btn" id="recovery-prepare" type="submit">Prepare rebuild</button>
+                  <p class="meta">You will review the plan before any files are copied.</p>
+                </form>
+                <button type="button" class="btn ghost" id="recovery-archives" data-view="archives" hidden>Review archive jobs</button>
+              </section>
+            </div>
+            <section class="sheet-card recovery-files">
+              <header class="card-title"><h3>File coverage</h3>
+                <div class="recovery-filter">
+                  <label>Search files<input type="search" id="recovery-search" placeholder="Relative file path"></label>
+                  <label>Coverage<select id="recovery-state">
+                    <option value="">All files</option>
+                    <option value="missing">No match</option>
+                    <option value="single">One copy</option>
+                    <option value="multiple">Multiple copies</option>
+                    <option value="conflict">Conflicting hashes</option>
+                  </select></label>
+                </div>
+              </header>
+              <div class="project-table">
+                <table><thead><tr><th>File</th><th>Size</th><th>Coverage</th><th>Archive IDs</th></tr></thead><tbody id="recovery-rows"></tbody></table>
+              </div>
+              <div class="pager"><button type="button" id="recovery-prev" class="btn ghost">Previous</button><span id="recovery-page"></span><button id="recovery-next" type="button" class="btn ghost">Next</button></div>
+            </section>
+          </div>
         </section>
         <section data-panel="activity" id="project-history" hidden>
           <div class="sheet-card">
@@ -292,6 +348,7 @@
   <script src="/workspace.js"></script>
   <script src="/duplicate_review.js"></script>
   <script src="/app.js"></script>
+  <script src="/recovery.js"></script>
   <script src="/projects.js"></script>
 </body>
 </html>

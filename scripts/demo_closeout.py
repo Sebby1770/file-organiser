@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ sys.path.insert(0, str(ROOT))
 
 from file_organiser.archives import ArchiveService
 from file_organiser.projects import ProjectStore
+from file_organiser.coverage import Coverage
+from file_organiser.rebuild import plan_rebuild
 
 CRASH = """
 import os, sys
@@ -25,7 +28,49 @@ ArchiveService().run(sys.argv[1],approve=True,checkpoint=pause_after_publish)
 """
 
 
-def fixture(folder):
+def exercise_recovery(service, project, scan, source, drive, original_job):
+    store = service.store
+    review = Coverage(store, project, scan).review(state="missing")
+    if [r["path"] for r in review["rows"]] != ["Cache/Render.tmp"]:
+        raise RuntimeError("Unexpected coverage for the sample delivery")
+    partial = service.plan(project, drive, expected_scan=scan, gaps_only=True)
+    service.run(partial["id"], approve=True, expected_digest=partial["plan_digest"])
+    destination = source.parent / "Rebuilt"
+    destination.mkdir()
+    offline = source.rename(source.parent / "Offline sample")
+    try:
+        plan = plan_rebuild(store, project, scan, destination)
+        providers = json.loads(plan["policy"])["sources"]
+        if set(providers) != {original_job, partial["id"]}:
+            raise RuntimeError("Expected both verified sample archives")
+        result = service.run(
+            plan["id"], approve=True, expected_digest=plan["plan_digest"]
+        )
+    finally:
+        offline.rename(source)
+
+    def hashes(folder):
+        return {
+            file.relative_to(folder): hashlib.sha256(file.read_bytes()).hexdigest()
+            for file in folder.rglob("*")
+            if file.is_file() and file != folder / ".file-organiser-owner"
+        }
+
+    if (
+        not result["verified"]
+        or result["files"] != 5
+        or hashes(Path(result["target"])) != hashes(source)
+    ):
+        raise RuntimeError("Rebuilt delivery differs from the sample source")
+    (source.parent / "Rebuild report.html").write_text(
+        service.receipt(result["id"], include_label=False), encoding="utf-8"
+    )
+    print(
+        "Offline rebuild passed. All five sample file paths and SHA-256 hashes match across two archives."
+    )
+
+
+def fixture(folder, rebuild=False):
     folder.mkdir(parents=True, exist_ok=False)
     source = folder / "South Coast"
     drive = folder / "Archive"
@@ -109,6 +154,8 @@ def fixture(folder):
         "Synthetic closeout passed. Recovered after process exit, detected corruption, verified a second archive, and restored the trailer."
     )
     print("Open the handoff and both Review Kit snapshots in", folder)
+    if rebuild:
+        exercise_recovery(service, project, final["id"], source, drive, completed["id"])
     return source
 
 
@@ -124,10 +171,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Open the isolated project in the desktop workspace.",
     )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="Archive the uncovered sample file and rebuild the delivery with the sample folder offline.",
+    )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
-    source = fixture(args.directory.expanduser().resolve())
+    source = fixture(args.directory.expanduser().resolve(), rebuild=args.rebuild)
     if args.serve:
         from file_organiser.app_server import serve_app
 

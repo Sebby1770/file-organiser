@@ -209,6 +209,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         STATE.organize_plan = None
         STATE.organize_busy = False
 
+    from .coverage import Coverage
     from .project_api import ProjectController
     projects = ProjectController()
 
@@ -261,6 +262,11 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                         self._download(json.dumps(projects.archives.manifest(qs.get("job", "")),indent=2).encode(), "application/json", "private-archive-manifest.json")
                     elif path == "/api/projects/snapshot":
                         self._download(json.dumps(projects.store.storage_snapshot(qs.get("project", ""),qs.get("scan")),indent=2).encode(), "application/json", "storage-snapshot.json")
+                    elif path == "/api/projects/coverage":
+                        report = Coverage(projects.store, qs.get("project"), qs.get("scan")).review(
+                            qs.get("search",""), qs.get("state",""), int(qs.get("offset","0"))
+                        )
+                        self._json({"ok": True, **report})
                     elif path == "/api/projects/changes":
                         changes = projects.store.changes(
                             qs.get("project", ""), qs.get("since"), qs.get("until"),

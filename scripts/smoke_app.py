@@ -71,6 +71,7 @@ def smoke(binary, root):
             not token
             or b"project-area" not in page
             or b"project-choice" not in request("/projects.js")
+            or b"createRecoveryView" not in request("/recovery.js")
             or b".composition" not in request("/studio.css")
         ):
             raise RuntimeError("Missing packaged assets")
@@ -130,8 +131,53 @@ def smoke(binary, root):
             or (Path(result["target"]) / "check.txt").read_bytes() != b"fixture\n"
         ):
             raise RuntimeError("Restored bytes differ")
+        (root / "source" / "third.txt").write_bytes(b"uncovered")
+        delivery = action(action="scan", project=project["id"])
+        inventory = {"project": project["id"], "scan": delivery["id"]}
+        coverage = json.loads(
+            request(
+                "/api/projects/coverage?project="
+                + project["id"]
+                + "&scan="
+                + delivery["id"]
+            )
+        )
+        if coverage["counts"]["missing"] != 1:
+            raise RuntimeError("Unexpected archive coverage")
+        partial = action(
+            action="fill-gaps", **inventory, destination=str(root / "archive")
+        )
+        if partial["files"] != 1:
+            raise RuntimeError("Unexpected partial archive")
+        action(
+            action="run",
+            job=partial["id"],
+            approve=True,
+            plan_digest=partial["plan_digest"],
+        )
+        offline = (root / "source").rename(root / "offline")
+        rebuild = action(
+            action="rebuild", **inventory, destination=str(root / "restore")
+        )
+        if set(json.loads(rebuild["policy"])["sources"]) != {plan["id"], partial["id"]}:
+            raise RuntimeError("Unexpected rebuild sources")
+        result = action(
+            action="run",
+            job=rebuild["id"],
+            approve=True,
+            plan_digest=rebuild["plan_digest"],
+        )
+        if (
+            result["status"] != "verified"
+            or result["files"] != 3
+            or any(
+                (Path(result["target"]) / path.name).read_bytes() != path.read_bytes()
+                for path in offline.iterdir()
+            )
+        ):
+            raise RuntimeError("Offline rebuild differs from the original")
         print(
-            "Packaged desktop scan, archive, verification, receipt and restore passed."
+            "Packaged scan, archive, verification, receipt, restore and offline rebuild passed."
         )
     finally:
         if sys.platform == "win32":

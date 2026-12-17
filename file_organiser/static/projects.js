@@ -17,6 +17,8 @@
     row.id.slice(0, 6);
   const jobLabel = (job) => {
     const policy = JSON.parse(job.policy);
+    if (job.kind === "rebuild") return "Milestone rebuild";
+    if (job.kind === "archive" && policy.gaps_only) return "Previously uncovered files";
     return job.kind === "restore"
       ? "Restore"
       : job.kind === "imported"
@@ -44,6 +46,7 @@
     ready = false,
     busy = false;
 
+  const recovery = createRecoveryView({ el, act, pickFolder, plural, scanLabel, pageInfo, openJob });
   function mode(projects) {
     el("storage-area").hidden = projects;
     el("project-area").hidden = !projects;
@@ -63,6 +66,7 @@
     document
       .querySelectorAll("#studio-nav button")
       .forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.view === name)));
+    recovery.show(name === "recovery");
     if (name === "changes") compare();
     if (name === "archives") filterJobs();
     el("start-archive").textContent = name === "archives" ? "New archive" : "Prepare archive";
@@ -134,7 +138,8 @@
         mode(true);
       }
       if (body.action === "import") mode(true);
-      if (body.action === "plan" || body.action === "restore") el("job-filter").value = "";
+      if (["plan", "restore", "fill-gaps", "rebuild"].includes(body.action))
+        el("job-filter").value = "";
       message(
         data.message ||
           (data.project ? "Project saved. Scan the folder to begin." : "Operation started."),
@@ -194,6 +199,7 @@
       .querySelectorAll("[data-dialog], #project-subtree button")
       .forEach((node) => (node.disabled = busy));
     el("project-detail").hidden = !data.project;
+    let focusJob = "";
     if (busy) {
       message(
         data.task.observed
@@ -213,6 +219,11 @@
               : "Operation completed."),
         !!data.task.error,
       );
+      if (result?.status === "planned" && result.project === project && activeView === "recovery") {
+        focusJob = result.id;
+        el("job-filter").value = "";
+        view("archives");
+      }
       if (result?.kind === "imported" && result.project !== project) {
         choose(result.project);
         view("archives");
@@ -318,6 +329,15 @@
     if (lastJobs !== jobKey) {
       lastJobs = jobKey;
       displayJobs(data.jobs);
+    }
+    recovery.update({ project, current: currentScan, ready, busy, scans: references });
+    if (focusJob) {
+      const job = el("job-" + focusJob);
+      if (job) {
+        job.open = true;
+        job.querySelector("summary").focus();
+        job.scrollIntoView({ block: "start" });
+      }
     }
   }
 
@@ -528,14 +548,23 @@
         kind !== "" &&
         !(kind === "review"
           ? attention.includes(node.dataset.status)
-          : kind === "restore"
-            ? node.dataset.kind === "restore"
+          : ["restore", "rebuild"].includes(kind)
+            ? node.dataset.kind === kind
             : node.dataset.status === kind);
       if (!node.hidden) showing++;
     }
     el("jobs-empty").hidden = showing > 0;
   }
   el("job-filter").onchange = filterJobs;
+  function openJob(id) {
+    const entry = el("job-" + id);
+    if (!entry) return;
+    el("job-filter").value = "";
+    view("archives");
+    entry.open = true;
+    entry.querySelector("summary").focus();
+    entry.scrollIntoView({ block: "start" });
+  }
   function displayJobs(jobs) {
     const list = el("recent-list"),
       container = el("project-jobs");
@@ -574,13 +603,7 @@
       const button = document.createElement("button");
       button.className = "copy-row";
       button.innerHTML = summary + '<span aria-hidden="true">→</span>';
-      button.onclick = () => {
-        el("job-filter").value = "";
-        view("archives");
-        entry.open = true;
-        entry.querySelector("summary").focus();
-        entry.scrollIntoView({ block: "start" });
-      };
+      button.onclick = () => openJob(job.id);
       list.append(button);
     });
     filterJobs();
@@ -590,19 +613,24 @@
     card.className = "project-job";
     const policy = JSON.parse(job.policy);
     const selected = new Set();
-    const title =
-      job.kind === "restore" ? "Restore" : job.kind === "imported" ? "Reopened archive" : "Archive";
+    const title = jobLabel(job);
     const date = (stamp) => new Date(stamp).toLocaleString();
     const scope =
-      job.kind === "imported"
-        ? policy.changes_only
-          ? "Partial archive · changes only"
-          : "Rechecked against a private manifest"
-        : policy.since
-          ? "Partial archive · changes since scan " + policy.since.slice(0, 8)
-          : policy.paths
-            ? "Selected restore files"
-            : policy.categories?.join(", ") || "All file types";
+      job.kind === "rebuild"
+        ? policy.scan
+          ? "All recorded files · " + formatDate(policy.observed) + " · scan " + policy.scan.slice(0, 8)
+          : "Rebuild preparation"
+        : policy.gaps_only
+          ? "Partial archive · previously uncovered files only"
+          : job.kind === "imported"
+            ? policy.changes_only
+              ? "Partial archive · changes only"
+              : "Rechecked against a private manifest"
+            : policy.since
+              ? "Partial archive · changes since scan " + policy.since.slice(0, 8)
+              : policy.paths
+                ? "Selected restore files"
+                : policy.categories?.join(", ") || "All file types";
     const approval =
       job.kind === "imported"
         ? "Read-only archive"
@@ -617,6 +645,36 @@
       <p class="meta">${job.verified ? "Verified " + esc(date(job.verified)) : "Verification incomplete"} · ${esc(job.id.slice(0, 8))}</p>
       <p class="meta">${esc(scope)} · ${esc(approval)}${policy.exclude?.length ? " · Exclude " + esc(policy.exclude.join("; ")) : ""}</p>
       <p class="job-error">${esc(job.error)}</p>`;
+    if (job.kind === "rebuild" && policy.sources) {
+      const panel = document.createElement("div");
+      panel.className = "rebuild-sources";
+      panel.innerHTML =
+        "<h4>Selected archives</h4>" +
+        Object.entries(policy.sources)
+          .map(
+            ([id, entry]) =>
+              "<p><strong>" +
+              esc(id.slice(0, 8)) +
+              " · " +
+              plural(entry.files) +
+              " · " +
+              fmt(entry.bytes) +
+              "</strong><br>" +
+              esc(entry.root) +
+              "</p>",
+          )
+          .join("");
+      if (policy.skipped?.length) {
+        const note = document.createElement("p");
+        note.className = "notice";
+        note.textContent =
+          "Skipped unavailable or damaged archives " +
+          policy.skipped.map((id) => id.slice(0, 8)).join(", ") +
+          ". Matching copies were found elsewhere.";
+        panel.append(note);
+      }
+      card.append(panel);
+    }
     const review = document.createElement("details");
     review.innerHTML =
       '<summary>Review files and exclusions</summary><div class="project-table"><table><thead><tr><th>Restore</th><th>Relative path</th><th>Size</th><th>State</th></tr></thead><tbody></tbody></table></div><div class="project-toolbar"><button type="button" class="btn ghost">Previous files</button><span></span><button type="button" class="btn ghost">Next files</button></div>';
@@ -688,6 +746,11 @@
               return tr;
             }
             tr.innerHTML = `<td></td><td>${esc(row.path)}</td><td>${fmt(row.size)}</td><td>${esc(row.state)}</td>`;
+            if (row.archive) {
+              const origin = document.createElement("small");
+              origin.textContent = "Archive " + row.archive.slice(0, 8);
+              tr.children[1].append(document.createElement("br"), origin);
+            }
             const check = document.createElement("input");
             check.type = "checkbox";
             check.checked = restoreAll.checked || selected.has(row.path);
@@ -801,22 +864,36 @@
   function confirmPlan(job, policy) {
     const modal = el("approval");
     const restore = job.kind === "restore";
+    const rebuild = job.kind === "rebuild";
     el("approval-title").textContent = job.approved
       ? "Resume this copy?"
-      : restore
-        ? "Restore " + plural(job.files) + "?"
-        : "Archive " + plural(job.files) + "?";
-    el("approval-scope").textContent = restore
-      ? policy.paths
-        ? "Only your selected files will be restored."
-        : "Every included file in the source archive will be restored."
-      : policy.since
-        ? "Changes only. Keep your earlier backup. This copy is a partial archive."
-        : "This creates a new archive folder for the files in your plan.";
+      : rebuild
+        ? "Rebuild " + plural(job.files) + "?"
+        : restore
+          ? "Restore " + plural(job.files) + "?"
+          : "Archive " + plural(job.files) + "?";
+    el("approval-scope").textContent = rebuild
+      ? "Rebuild every recorded file from " +
+        formatDate(policy.observed) +
+        ". The original project stays untouched."
+      : policy.gaps_only
+        ? "Only previously uncovered files. This is a partial archive."
+        : restore
+          ? policy.paths
+            ? "Only your selected files will be restored."
+            : "Every included file in the source archive will be restored."
+          : policy.since
+            ? "Changes only. Keep your earlier backup. This copy is a partial archive."
+            : "This creates a new archive folder for the files in your plan.";
     const fields = [
       ["Included", plural(job.files) + " · " + fmt(job.bytes)],
       ["Excluded", plural(policy.excluded_files || 0)],
-      ["Source", job.source],
+      ...(rebuild
+        ? Object.entries(policy.sources).map(([key, source]) => [
+            "Archive " + key.slice(0, 8),
+            source.root + " · " + plural(source.files),
+          ])
+        : [["Source", job.source]]),
       ["Destination", job.target],
     ];
     if (policy.categories?.length) fields.push(["File types", policy.categories.join(", ")]);
@@ -829,9 +906,11 @@
     el("approval-back").onclick = () => modal.close();
     el("approval-start").textContent = job.approved
       ? "Resume copy"
-      : restore
-        ? "Start restore"
-        : "Start copy";
+      : rebuild
+        ? "Start rebuild"
+        : restore
+          ? "Start restore"
+          : "Start copy";
     el("approval-start").onclick = () => {
       modal.close();
       act({ action: "run", job: job.id, approve: true, plan_digest: job.plan_digest });

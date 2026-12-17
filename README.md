@@ -4,11 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Track project changes, verify your archives and review disk cleanup locally.**
+**Track project changes, rebuild saved versions from verified archives and review disk cleanup locally.**
 
 ![Project overview showing storage by file type, changes and recent archive checks on a sample project](evidence/project-overview.png)
 
-[Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
+[Rebuild a saved version](#rebuild-a-saved-version) · [Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
 
 File Organiser is a local desktop utility that scans a folder you choose and explains likely cleanup candidates in three buckets:
 
@@ -20,6 +20,19 @@ The desktop app does not upload filenames or files. Review and Keep cannot move 
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
 
+## Rebuild a saved version
+
+Suppose the first archive holds the camera originals and a later one holds the edited trailer and new credits. In **Projects → Recovery**, select the delivery scan. File Organiser can assemble the recorded version in a new folder even while the working drive is disconnected. Files removed before delivery stay out of the rebuild.
+
+[See the recovery screen](evidence/milestone-recovery.png) · [Run the offline demonstration](evidence/README.md#rebuild-a-delivery)
+
+1. **Check coverage.** Choose a complete, full-folder scan. Filter by missing files, single copies, multiple copies or conflicting checksums. Select an archive ID to inspect the job. Counts reflect local records. Two copies can share a drive.
+2. **Fill missing copies.** For the latest full scan, connect the working folder and choose **Prepare partial archive**. Review every unmatched file before approval, including anything you excluded earlier. Search filters only affect the display. An older scan with missing versions needs matching archives of those versions.
+3. **Prepare a rebuild.** Connect the archive drives and choose an existing destination outside the project. File Organiser checks the contributing plans and ownership markers and reads each selected file to verify its SHA-256. If a copy fails, planning retries without that archive. An unresolved gap or conflicting checksums block the plan.
+4. **Review and approve.** Check the list of source archives, file counts, space and destination. Each file is tied to a specific copy. Approval starts the transfer into a new folder. Interrupted jobs can resume. A different source requires a new plan.
+
+**Keep the local project database and your backups.** Coverage uses relative paths, file identity, size and timestamps from the same project folder. A metadata match cannot prove the bytes present at scan time. Verification checks against the recorded archive checksums. Only verified archive jobs created for that project contribute to coverage. Reopened archives, restores and rebuilds remain independently usable for retrieval. The [regular-file and filesystem limits](#verified-project-archives) also apply here.
+
 ## Compare milestones
 
 Open **Projects**, add a folder and scan it. In **Activity**, name the scan and add a private note. After editing the project, scan again. The overview shows file sizes by category, additions, metadata changes, removals and recent copy results. Select a change count to inspect those paths. **Storage cleanup** still opens the folder map and cleanup tools.
@@ -30,7 +43,7 @@ In **Changes**, select two scans in chronological order. Named milestones remain
 
 **Archive changes** prepares a partial archive from an earlier scan to the latest full scan of the same folder. Clear comparison filters first. Choose any file-type and path exclusions in the archive plan. Inspect the exact scope, source, destination and counts before starting. The baseline is bound to the plan, and a newer scan invalidates an unapproved plan. If nothing matches, planning stops.
 
-Keep the original project and your earlier backup. Selection uses recorded filesystem metadata, including size, timestamps and file identity. A rename can appear as a removal and an addition. Files with matching metadata can still have different contents. Only included files are hashed and independently verified. Removed paths are never deleted from earlier archives. Restoring a changes-only archive retrieves just its included files. It cannot reconstruct an entire project from earlier copies.
+Keep the original project and your earlier backup. Selection uses recorded filesystem metadata, including size, timestamps and file identity. A rename can appear as a removal and an addition. Files with matching metadata can still have different contents. Only included files are hashed and independently verified. Removed paths are never deleted from earlier archives. Restoring a changes-only archive retrieves just its included files. Use **Recovery** to combine it with earlier verified copies.
 
 ## Verified project archives
 
@@ -71,6 +84,18 @@ python -m file_organiser project verify JOB_ID
 python -m file_organiser project receipt JOB_ID > handoff.html
 python -m file_organiser project restore-plan JOB_ID ./retrieval --path 'Final/Trailer.mov'
 python -m file_organiser project run RESTORE_JOB_ID --approve
+```
+
+For recovery, use a full scan ID from `project timeline`. Skip the partial archive when coverage is complete. Review the plan and use the digest returned by each planning command.
+
+```bash
+python -m file_organiser project coverage PROJECT_ID SCAN_ID --state missing
+python -m file_organiser project fill-gaps PROJECT_ID SCAN_ID /Volumes/Archive
+python -m file_organiser project review PARTIAL_JOB_ID
+python -m file_organiser project run PARTIAL_JOB_ID --approve --plan-digest PARTIAL_DIGEST
+python -m file_organiser project rebuild-plan PROJECT_ID SCAN_ID /Volumes/Recovery
+python -m file_organiser project review REBUILD_JOB_ID
+python -m file_organiser project run REBUILD_JOB_ID --approve --plan-digest REBUILD_DIGEST
 ```
 
 ## Storage Review Kit

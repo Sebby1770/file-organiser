@@ -19,6 +19,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
+from .coverage import Coverage
 from .projects import ProjectStore, fingerprint, identity, now
 from .safety import (
     is_within,
@@ -108,12 +109,14 @@ class ArchiveService:
             last = rows[-1]["path"]
 
     def review(self, job_id, search="", offset=0, excluded=False):
-        self.job(job_id)
+        job = self.job(job_id)
         table, fields = (
             ("exclusions", "path,reason")
             if excluded
             else ("operations", "path,size,state")
         )
+        if not excluded and job["kind"] == "rebuild":
+            fields += ",fingerprint"
         condition = " WHERE job=? AND instr(lower(path),lower(?))>0"
         total = self.store.query(
             "SELECT COUNT(*) AS n FROM " + table + condition, (job_id, search)
@@ -127,6 +130,9 @@ class ArchiveService:
             + " ORDER BY path LIMIT 100 OFFSET ?",
             (job_id, search, max(0, offset)),
         )
+        if not excluded and job["kind"] == "rebuild":
+            for row in rows:
+                row["archive"] = json.loads(row.pop("fingerprint"))["archive"]
         return {"rows": rows, "total": total}
 
     def plan(
@@ -141,7 +147,19 @@ class ArchiveService:
         progress=lambda count: None,
         since=None,
         expected_scan=None,
+        gaps_only=False,
     ):
+        if gaps_only and (
+            not expected_scan
+            or parent
+            or since
+            or paths
+            or categories is not None
+            or exclude
+        ):
+            raise ValueError(
+                "Filling gaps requires the latest full scan without other filters."
+            )
         if since is not None and (parent or not isinstance(since, str) or not since):
             raise ValueError("Choose an earlier full scan for a changes-only archive.")
         project = self.store.project(project_id)
@@ -229,6 +247,8 @@ class ArchiveService:
                         "The inventory changed. Review the latest scan first."
                     )
                 policy["scan"] = scan["id"]
+                if gaps_only:
+                    policy["gaps_only"] = True
                 if since:
                     pair = self.store.comparison_pair(project_id, since, scan["id"])
                     if not pair or not self.store.full_pair(*pair):
@@ -260,6 +280,8 @@ class ArchiveService:
             try:
                 if parent:
                     rows = self.operations(parent)
+                elif gaps_only:
+                    rows = Coverage(self.store, project_id, scan["id"]).entries()
                 else:
                     rows = self._scan_files(scan["id"], since)
                 batch, skipped = [], []
@@ -282,6 +304,13 @@ class ArchiveService:
                     if cancelled():
                         raise InterruptedError("Plan cancelled.")
                     reason = ""
+                    if gaps_only:
+                        if row["state"] == "conflict":
+                            raise ValueError(
+                                "Conflicting archive checksums. Review the copies first."
+                            )
+                        if row["copies"]:
+                            reason = "Matching archive already recorded"
                     if since and row["unchanged"]:
                         reason = "Same metadata as baseline scan"
                     if (
@@ -333,23 +362,7 @@ class ArchiveService:
                     raise ValueError(
                         "Some selected restore paths were excluded or are absent from the manifest."
                     )
-                policy["available_bytes"] = shutil.disk_usage(destination).free
-                if policy["available_bytes"] < job["bytes"]:
-                    raise ValueError("The destination does not have enough free space.")
-                expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
-                self.store.execute(
-                    "UPDATE jobs SET policy=?,expires=? WHERE id=?",
-                    (json.dumps(policy, sort_keys=True), expires, job_id),
-                )
-                self.store.execute(
-                    "UPDATE jobs SET status='planned',plan_digest=? WHERE id=?",
-                    (self.plan_digest(job_id), job_id),
-                )
-                self.store.event(
-                    job_id,
-                    "planned",
-                    "SHA-256 fingerprints prepared. Source data retained.",
-                )
+                self.finish_plan(job_id, destination, policy)
             except BaseException as error:
                 self.store.execute(
                     "UPDATE jobs SET status='planning_failed',error=? WHERE id=?",
@@ -357,6 +370,26 @@ class ArchiveService:
                 )
                 raise
         return self.job(job_id)
+
+    def finish_plan(self, job_id, destination, policy):
+        job = self.job(job_id)
+        policy["available_bytes"] = shutil.disk_usage(destination).free
+        if policy["available_bytes"] < job["bytes"]:
+            raise ValueError("The destination does not have enough free space.")
+        expires = (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+        self.store.execute(
+            "UPDATE jobs SET policy=?,expires=? WHERE id=?",
+            (json.dumps(policy, sort_keys=True), expires, job_id),
+        )
+        self.store.execute(
+            "UPDATE jobs SET status='planned',plan_digest=? WHERE id=?",
+            (self.plan_digest(job_id), job_id),
+        )
+        self.store.event(
+            job_id,
+            "planned",
+            "SHA-256 fingerprints prepared. Source data retained.",
+        )
 
     def plan_digest(self, job_id):
         """Bind approval to scope and policy; this is an integrity check, not a signature."""
@@ -506,6 +539,7 @@ class ArchiveService:
                         "version": 1,
                         "excluded_files": len(skipped),
                         "imported_plan": job["plan_digest"],
+                        "gaps_only": bool(original_policy.get("gaps_only")),
                         "changes_only": bool(
                             original_policy.get("since")
                             or original_policy.get("changes_only")
@@ -605,6 +639,31 @@ class ArchiveService:
             (state, job_id, path),
         )
 
+    def _rebuild_sources(self, job):
+        sources = {}
+        for key, provider in json.loads(job["policy"])["sources"].items():
+            archive = self.job(key)
+            if (
+                archive["project"] != job["project"]
+                or archive["kind"] != "archive"
+                or not archive["verified"]
+                or archive["status"] != "verified"
+                or archive["plan_digest"] != provider["plan"]
+                or self.plan_digest(key) != provider["plan"]
+            ):
+                raise ValueError(
+                    "A selected archive changed or failed verification. Prepare a new rebuild."
+                )
+            root = self._location(archive)
+            if str(root) != provider["root"] or identity(root) != provider["identity"]:
+                raise ValueError(
+                    "A source archive moved. Reconnect it or prepare a new rebuild."
+                )
+            sources[key] = (archive, root, provider["identity"])
+        if not sources:
+            raise ValueError("A rebuild needs a verified archive.")
+        return sources
+
     def run(
         self,
         job_id,
@@ -656,9 +715,12 @@ class ArchiveService:
                 (job_id,),
             )
             try:
-                source = resolved_root(Path(job["source"]))
-                if identity(source) != json.loads(job["location"])["source"]:
-                    raise ValueError("Source location identity changed.")
+                if job["kind"] == "rebuild":
+                    sources = self._rebuild_sources(job)
+                else:
+                    source = resolved_root(Path(job["source"]))
+                    if identity(source) != json.loads(job["location"])["source"]:
+                        raise ValueError("Source location identity changed.")
                 target = self._location(job, create=True)
                 staging = target / ".file-organiser-staging"
                 if staging.is_symlink():
@@ -678,6 +740,17 @@ class ArchiveService:
                         raise InterruptedError("Operation paused.")
                     if self._location(job) != target:
                         raise ValueError("Archive location changed.")
+                    if job["kind"] == "rebuild":
+                        stamp = json.loads(row["fingerprint"])
+                        archive, source, expected = sources[stamp["archive"]]
+                        if (
+                            self._location(archive) != source
+                            or identity(source) != expected
+                        ):
+                            raise ValueError(
+                                "A source archive changed during the rebuild."
+                            )
+                        row["fingerprint"] = json.dumps(stamp["stat"])
                     self._copy(job, row, source, target, staging, cancelled, checkpoint)
                 self._location(job)
                 self.store.execute(
@@ -876,7 +949,23 @@ class ArchiveService:
             ("Job ID", job_id),
         ]
         policy = json.loads(job["policy"])
-        if policy.get("since") or policy.get("changes_only"):
+        if job["kind"] == "rebuild":
+            values.extend(
+                [
+                    ("Scope", "All recorded regular files in the selected scan"),
+                    ("Inventory observed", policy.get("observed", "Unavailable")),
+                    ("Source archives", len(policy.get("sources", {}))),
+                    (
+                        "Archives skipped during planning",
+                        len(policy.get("skipped", [])),
+                    ),
+                ]
+            )
+        elif policy.get("gaps_only"):
+            values.append(
+                ("Scope", "Previously uncovered files only. This is a partial archive.")
+            )
+        elif policy.get("since") or policy.get("changes_only"):
             values.append(
                 (
                     "Scope",
