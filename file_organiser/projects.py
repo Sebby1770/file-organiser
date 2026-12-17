@@ -94,6 +94,8 @@ class ProjectStore:
                     job TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
                     fingerprint TEXT NOT NULL, digest TEXT NOT NULL,
                     state TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(job,path));
+                CREATE INDEX IF NOT EXISTS verified_operations_by_path
+                    ON operations(path) WHERE state='verified';
                 CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL,
                     created TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);

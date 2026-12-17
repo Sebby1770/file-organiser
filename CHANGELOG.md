@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Inspect coverage for a complete project scan and open the archive behind each file.
+- Prepare a partial archive of uncovered files in the latest scan.
+- Rebuild a saved version from multiple verified archives while the original folder is offline. Review the sources and destination before copying and resume after interruptions.
+- Added `project coverage`, `project fill-gaps`, `project rebuild-plan` and a reproducible offline recovery demonstration.
+
 ## 4.4.0 — tidy preview
 
 ### Dry-run tidy

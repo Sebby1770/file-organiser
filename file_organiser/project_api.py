@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import uuid
 from .projects import ProjectStore
+from .rebuild import plan_rebuild
 from .archives import ArchiveService
 
 
@@ -138,6 +139,28 @@ class ProjectController:
                     project_id,
                     self.stop.is_set,
                     subtree=body.get("subtree"),
+                    progress=self.progress,
+                )
+            )
+        if action == "rebuild":
+            return self.start(
+                lambda: plan_rebuild(
+                    self.store,
+                    project_id,
+                    body.get("scan"),
+                    body.get("destination", ""),
+                    self.stop.is_set,
+                    self.progress,
+                )
+            )
+        if action == "fill-gaps":
+            return self.start(
+                lambda: self.archives.plan(
+                    project_id,
+                    body.get("destination", ""),
+                    gaps_only=True,
+                    expected_scan=body.get("scan"),
+                    cancelled=self.stop.is_set,
                     progress=self.progress,
                 )
             )

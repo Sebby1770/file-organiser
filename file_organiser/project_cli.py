@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from .projects import ProjectStore
 from .archives import ArchiveService
+from .coverage import Coverage
+from .rebuild import plan_rebuild
 
 
 def add_commands(parser):
@@ -48,6 +50,30 @@ def add_commands(parser):
                 "--subtree",
                 help="Refresh only a relative subfolder. Full traversal is required before archiving.",
             )
+    coverage = commands.add_parser(
+        "coverage", help="Inspect recorded archive coverage of a full scan."
+    )
+    coverage.add_argument("id")
+    coverage.add_argument("scan")
+    coverage.add_argument(
+        "--state", choices=["missing", "conflict", "single", "multiple"], default=""
+    )
+    coverage.add_argument("--search", default="")
+    coverage.add_argument("--offset", type=int, default=0)
+    for name, help_text in [
+        (
+            "rebuild-plan",
+            "Check matching archives and prepare a full milestone rebuild.",
+        ),
+        (
+            "fill-gaps",
+            "Plan a partial copy of files with no recorded match in the latest scan.",
+        ),
+    ]:
+        item = commands.add_parser(name, help=help_text)
+        item.add_argument("id")
+        item.add_argument("scan")
+        item.add_argument("destination", type=Path)
     edit = commands.add_parser("edit")
     edit.add_argument("id")
     edit.add_argument("--label", required=True)
@@ -142,6 +168,16 @@ def run_command(args):
             args.categories,
             exclude=args.exclude,
             since=args.since,
+        )
+    elif command == "coverage":
+        result = Coverage(store, args.id, args.scan).review(
+            args.search, args.state, args.offset
+        )
+    elif command == "rebuild-plan":
+        result = plan_rebuild(store, args.id, args.scan, args.destination)
+    elif command == "fill-gaps":
+        result = archive.plan(
+            args.id, args.destination, expected_scan=args.scan, gaps_only=True
         )
     elif command == "restore-plan":
         original = archive.job(args.job)
