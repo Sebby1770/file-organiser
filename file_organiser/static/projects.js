@@ -17,6 +17,9 @@
     row.id.slice(0, 6);
   const jobLabel = (job) => {
     const policy = JSON.parse(job.policy);
+    if (policy.partial_recovery)
+      return job.kind === "imported" ? "Reopened partial recovery" : "Partial recovery";
+    if (job.kind === "rebuild" && policy.map_digest) return "Portable recovery";
     if (job.kind === "rebuild") return "Milestone rebuild";
     if (job.kind === "archive" && policy.gaps_only) return "Previously uncovered files";
     return job.kind === "restore"
@@ -46,7 +49,17 @@
     ready = false,
     busy = false;
 
-  const recovery = createRecoveryView({ el, act, pickFolder, plural, scanLabel, pageInfo, openJob });
+  const recovery = createRecoveryView({
+    el,
+    act,
+    pickFolder,
+    plural,
+    scanLabel,
+    pageInfo,
+    openJob,
+    saveResponse,
+  });
+  const portable = createPortableRecovery({ el, call, refresh, pickFolder, plural, saveResponse });
   function mode(projects) {
     el("storage-area").hidden = projects;
     el("project-area").hidden = !projects;
@@ -163,7 +176,10 @@
       data = await apiFetch("/api/projects?" + params).then((r) => r.json());
       if (!data.ok) throw Error(data.error);
     } catch (error) {
-      if (token === revision) message(error.message || "Reconnect to the local workspace.", true);
+      if (token === revision) {
+        message(error.message || "Reconnect to the local workspace.", true);
+        if (el("portable").open || busy) timer = setTimeout(refresh, 2000);
+      }
       return;
     }
     if (token !== revision) return;
@@ -191,6 +207,7 @@
     el("empty-project").hidden = !!data.project;
     document.querySelector(".library").hidden = !data.projects.length;
     busy = data.task.status === "running";
+    portable.update(data.task);
     el("project-pause").hidden = !busy;
     el("project-scan").disabled = !project || busy;
     el("first-scan-button").disabled = busy;
@@ -224,6 +241,15 @@
         el("job-filter").value = "";
         view("archives");
       }
+      if (
+        result?.kind === "rebuild" &&
+        result.status === "planned" &&
+        JSON.parse(result.policy).map_digest
+      ) {
+        choose(result.project);
+        view("archives");
+        return refresh();
+      }
       if (result?.kind === "imported" && result.project !== project) {
         choose(result.project);
         view("archives");
@@ -254,18 +280,25 @@
       observed.status === "complete" &&
       !observed.scope &&
       latest?.root === data.project.root;
-    const needsScan = !observed
-      ? "Scan the project to prepare an archive."
-      : observed.scope
-        ? "Only " +
-          observed.scope +
-          " was refreshed. Other folders retain earlier observations. Run a full scan before archiving."
-        : latest?.root !== data.project.root
-          ? "The project folder changed. Run a new full scan."
-          : observed.status !== "complete"
-            ? "Some paths were skipped. Resolve the exceptions and scan again before archiving."
-            : "";
-    el("project-exceptions").hidden = !observed || ready;
+    const waitingForRecovery =
+      !observed &&
+      data.jobs.some((j) => j.kind === "rebuild" && j.target === data.project.root && !j.verified);
+    el("project-scan").disabled ||= waitingForRecovery;
+    el("first-scan-button").disabled ||= waitingForRecovery;
+    const needsScan = waitingForRecovery
+      ? "Review your recovery in Archives & restores. The new project will be ready to scan after copying."
+      : !observed
+        ? "Scan the project to prepare an archive."
+        : observed.scope
+          ? "Only " +
+            observed.scope +
+            " was refreshed. Other folders retain earlier observations. Run a full scan before archiving."
+          : latest?.root !== data.project.root
+            ? "The project folder changed. Run a new full scan."
+            : observed.status !== "complete"
+              ? "Some paths were skipped. Resolve the exceptions and scan again before archiving."
+              : "";
+    el("project-exceptions").hidden = !waitingForRecovery && (!observed || ready);
     el("project-exceptions").textContent = [
       needsScan,
       ...(observed?.coverage.messages || []).slice(0, 5),
@@ -274,9 +307,10 @@
     el("project-milestone").hidden = !observed;
     el("project-plan").hidden = !ready;
     el("archive-requirements").textContent = needsScan;
+    el("planner").hidden = waitingForRecovery;
     el("project-plan-button").disabled = !ready || busy;
     el("start-archive").disabled = !ready || busy;
-    el("scan-first").hidden = !!observed;
+    el("scan-first").hidden = !!observed || waitingForRecovery;
     el("dashboard").hidden = !observed;
     if (updated) {
       if (!changedProject && (el("project-since").value || el("project-category").value)) {
@@ -615,8 +649,9 @@
     const selected = new Set();
     const title = jobLabel(job);
     const date = (stamp) => new Date(stamp).toLocaleString();
-    const scope =
-      job.kind === "rebuild"
+    const scope = policy.partial_recovery
+      ? "Incomplete milestone · excluded files listed below"
+      : job.kind === "rebuild"
         ? policy.scan
           ? "All recorded files · " + formatDate(policy.observed) + " · scan " + policy.scan.slice(0, 8)
           : "Rebuild preparation"
@@ -664,6 +699,19 @@
               "</p>",
           )
           .join("");
+      if (policy.map_digest) {
+        const note = document.createElement("p");
+        note.className = "meta";
+        note.textContent =
+          "Recovery map · " +
+          policy.map_digest.slice(0, 16) +
+          " · " +
+          policy.failed_copies +
+          (policy.failed_copies === 1
+            ? " failed copy check during planning"
+            : " failed copy checks during planning");
+        panel.append(note);
+      }
       if (policy.skipped?.length) {
         const note = document.createElement("p");
         note.className = "notice";
@@ -872,19 +920,23 @@
         : restore
           ? "Restore " + plural(job.files) + "?"
           : "Archive " + plural(job.files) + "?";
-    el("approval-scope").textContent = rebuild
-      ? "Rebuild every recorded file from " +
-        formatDate(policy.observed) +
-        ". The original project stays untouched."
-      : policy.gaps_only
-        ? "Only previously uncovered files. This is a partial archive."
-        : restore
-          ? policy.paths
-            ? "Only your selected files will be restored."
-            : "Every included file in the source archive will be restored."
-          : policy.since
-            ? "Changes only. Keep your earlier backup. This copy is a partial archive."
-            : "This creates a new archive folder for the files in your plan.";
+    el("approval-scope").textContent = policy.partial_recovery
+      ? "Partial recovery. " +
+        plural(policy.excluded_files) +
+        " excluded. Only the verified subset will be copied."
+      : rebuild
+        ? "Rebuild every recorded file from " +
+          formatDate(policy.observed) +
+          ". The original project stays untouched."
+        : policy.gaps_only
+          ? "Only previously uncovered files. This is a partial archive."
+          : restore
+            ? policy.paths
+              ? "Only your selected files will be restored."
+              : "Every included file in the source archive will be restored."
+            : policy.since
+              ? "Changes only. Keep your earlier backup. This copy is a partial archive."
+              : "This creates a new archive folder for the files in your plan.";
     const fields = [
       ["Included", plural(job.files) + " · " + fmt(job.bytes)],
       ["Excluded", plural(policy.excluded_files || 0)],
@@ -973,11 +1025,11 @@
   ]) {
     el(button).onclick = () => pickFolder(el(input));
   }
-  async function pickFolder(input) {
+  async function pickFolder(input, file = false) {
     const response = await apiFetch("/api/pick", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: JSON.stringify({ file }),
     }).then((r) => r.json());
     if (response.ok) input.value = response.path;
     else if (response.error) {

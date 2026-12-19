@@ -72,6 +72,7 @@ def smoke(binary, root):
             or b"project-area" not in page
             or b"project-choice" not in request("/projects.js")
             or b"createRecoveryView" not in request("/recovery.js")
+            or b"createPortableRecovery" not in request("/portable.js")
             or b".composition" not in request("/studio.css")
         ):
             raise RuntimeError("Missing packaged assets")
@@ -176,8 +177,51 @@ def smoke(binary, root):
             )
         ):
             raise RuntimeError("Offline rebuild differs from the original")
+        portable = root / "delivery.json"
+        portable.write_bytes(
+            request(
+                "/api/projects/recovery-map?project="
+                + project["id"]
+                + "&scan="
+                + delivery["id"]
+            )
+        )
+        moved = (root / "archive").rename(root / "relocated")
+        options = {"manifest": str(portable), "folders": [str(moved)]}
+        preview = action(action="map-inspect", **options)
+        if preview["matched"] != 3 or len(preview["archives"]) != 2:
+            raise RuntimeError("Relocated archive coverage differs")
+        options["checksum"] = preview["checksum"]
+        checked = action(action="map-check", **options)
+        if checked["report"]["recoverable"] != 3:
+            raise RuntimeError("Portable check failed")
+        ticket = json.loads(request("/api/projects"))["task"]["id"]
+        receipt = request("/api/projects/recovery-report?task=" + ticket)
+        if b"All files recoverable" not in receipt or b"check.txt" in receipt:
+            raise RuntimeError("Missing or non-private report")
+        portable_plan = action(
+            action="map-plan", **options, destination=str(root / "restore")
+        )
+        if (
+            portable_plan["project"] == project["id"]
+            or Path(portable_plan["target"]).exists()
+        ):
+            raise RuntimeError("Portable plan was not isolated")
+        copy = action(
+            action="run",
+            job=portable_plan["id"],
+            approve=True,
+            plan_digest=portable_plan["plan_digest"],
+        )
+        if copy["status"] != "verified" or any(
+            (Path(copy["target"]) / file.name).read_bytes() != file.read_bytes()
+            for file in offline.iterdir()
+        ):
+            raise RuntimeError("Portable recovery differs")
+        if action(action="scan", project=copy["project"])["files"] != 3:
+            raise RuntimeError("Recovered project includes internal files")
         print(
-            "Packaged scan, archive, verification, receipt, restore and offline rebuild passed."
+            "Packaged scan, archive, verification, receipt, restore, offline rebuild and portable recovery passed."
         )
     finally:
         if sys.platform == "win32":

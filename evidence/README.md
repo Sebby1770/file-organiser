@@ -8,6 +8,12 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 Run `python scripts/demo_closeout.py ./recovery-demo --rebuild --serve` with a new folder. The demo deliberately leaves a cache file out of the first usable archive. It then identifies this single gap, copies that file separately and temporarily renames its synthetic working folder. With the original path unavailable, the app rebuilds the delivery from the two verified archives. The script restores the sample folder name and independently compares the relative paths and SHA-256 hashes of all five files. Open **Projects → Recovery** to inspect the result or read `Rebuild report.html` in the demo directory.
 
+The same command writes `Private recovery map.json` and `Recovery check.html`, then repeats recovery using a fresh database and checks the five restored paths and hashes. To try it yourself, open **Recover from map**, choose the demo map, point it at the demo's `Archive` directory and select **Test recovery**.
+
+A separate desktop test added a third archive with two extra copies. One copy was deliberately damaged. The app detected one failure among seven copies, found an alternate version with the expected checksum and recovered all five files. The [sample report](sample-recovery-check.html) contains only aggregate results. The [portable recovery tests](../tests/test_recovery_map.py) also exercise relocated folders, partial recovery, unsafe names, resumed transfers and creating a new archive from a recovered project.
+
+![Portable recovery check with a failed copy and a verified alternate](portable-recovery.png)
+
 ![Recovery screen with five recorded files matched across two archives](milestone-recovery.png)
 
 The [recovery tests](../tests/test_rebuild.py) cover historical versions, conflicting hashes, missing drives, corruption, plan changes, interruption and resume. The [packaged app check](../scripts/smoke_app.py) performs a separate three-file rebuild through the local API. Renaming a test directory simulates an unavailable path. It does not test physically removing a drive during a transfer.

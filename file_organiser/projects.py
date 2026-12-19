@@ -273,6 +273,14 @@ class ProjectStore:
         with self.exclusive():
             root = resolved_root(Path(self.project(project_id)["root"]))
             location = identity(root)
+            # Only a completed recovery registered at its exact target owns a
+            # marker here. User-created files with this name must remain visible.
+            owner = root.name.removeprefix("FileOrganiser-")
+            owned = root.name.startswith("FileOrganiser-") and self.query(
+                """SELECT id FROM jobs WHERE id=? AND project=? AND destination=?
+                   AND kind='rebuild' AND status='verified' AND verified IS NOT NULL""",
+                (owner, project_id, str(root.parent)),
+            )
             start = root
             scope = ""
             if subtree:
@@ -353,6 +361,14 @@ class ProjectStore:
                         try:
                             validate_source_path(root, path)
                             observed = fingerprint(path)
+                            if (
+                                owned
+                                and parent == root
+                                and name == ".file-organiser-owner"
+                                and observed[2] == 32
+                                and path.read_bytes() == owner.encode("ascii")
+                            ):
+                                continue
                             indexed += 1
                             if indexed == 1 or indexed % 100 == 0:
                                 progress(indexed)

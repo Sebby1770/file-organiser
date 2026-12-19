@@ -539,6 +539,9 @@ class ArchiveService:
                         "version": 1,
                         "excluded_files": len(skipped),
                         "imported_plan": job["plan_digest"],
+                        "partial_recovery": bool(
+                            original_policy.get("partial_recovery")
+                        ),
                         "gaps_only": bool(original_policy.get("gaps_only")),
                         "changes_only": bool(
                             original_policy.get("since")
@@ -596,7 +599,8 @@ class ArchiveService:
             for row in db.execute(sql, args):
                 yield dict(row)
 
-    def _location(self, job, create=False):
+    @staticmethod
+    def _location(job, create=False):
         destination = resolved_root(Path(job["destination"]))
         if identity(destination) != json.loads(job["location"])["destination"]:
             raise ValueError(
@@ -639,9 +643,26 @@ class ArchiveService:
             (state, job_id, path),
         )
 
+    @staticmethod
+    def map_source(key, provider):
+        """Recheck a locally bound folder without trusting any path from a map."""
+        archive = {
+            "kind": "imported",
+            "destination": provider["root"],
+            "location": json.dumps({"owner": key, "destination": provider["identity"]}),
+        }
+        root = ArchiveService._location(archive)
+        if str(root) != provider["root"]:
+            raise ValueError("The selected archive location changed.")
+        return archive, root, provider["identity"]
+
     def _rebuild_sources(self, job):
         sources = {}
-        for key, provider in json.loads(job["policy"])["sources"].items():
+        policy = json.loads(job["policy"])
+        for key, provider in policy["sources"].items():
+            if policy.get("map_digest"):
+                sources[key] = self.map_source(key, provider)
+                continue
             archive = self.job(key)
             if (
                 archive["project"] != job["project"]
@@ -949,7 +970,21 @@ class ArchiveService:
             ("Job ID", job_id),
         ]
         policy = json.loads(job["policy"])
-        if job["kind"] == "rebuild":
+        if policy.get("map_digest"):
+            values.extend(
+                [
+                    ("Source", "Private recovery map"),
+                    ("Failed copies encountered", policy.get("failed_copies", 0)),
+                ]
+            )
+        if policy.get("partial_recovery"):
+            values.append(
+                (
+                    "Scope",
+                    "Partial recovery. Only the verified subset of the milestone is included.",
+                )
+            )
+        elif job["kind"] == "rebuild":
             values.extend(
                 [
                     ("Scope", "All recorded regular files in the selected scan"),

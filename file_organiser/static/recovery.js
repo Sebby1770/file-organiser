@@ -1,13 +1,42 @@
 "use strict";
 
 // The coverage query uses saved metadata. Only the prepare action reads files.
-function createRecoveryView({ el, act, pickFolder, scanLabel, plural, pageInfo, openJob }) {
+function createRecoveryView({
+  el,
+  act,
+  pickFolder,
+  scanLabel,
+  plural,
+  pageInfo,
+  openJob,
+  saveResponse,
+}) {
   const selector = el("recovery-scan");
   const search = el("recovery-search");
   const filter = el("recovery-state");
   const destination = el("recovery-destination");
   const form = el("recovery-plan");
   const submit = el("recovery-prepare");
+  const download = el("map-export");
+  const feedback = el("map-export-status");
+  download.onclick = async () => {
+    if (busy || !reviewed || reviewed !== selector.value || action !== "rebuild") return;
+    const chosen = reviewed;
+    const params = new URLSearchParams({ project, scan: chosen });
+    download.disabled = true;
+    feedback.textContent = "Checking the recorded archive plans…";
+    try {
+      const response = await apiFetch("/api/projects/recovery-map?" + params);
+      if (!response.ok) throw Error((await response.json()).error);
+      if (chosen !== selector.value) return;
+      await saveResponse(response, "private-recovery-" + chosen.slice(0, 8) + ".json");
+      feedback.textContent = "Download started. Use Recover from map to check the archive folders.";
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      download.disabled = busy;
+    }
+  };
   const states = {
     single: ["One copy", "#86bbc6"],
     multiple: ["Multiple copies", "#b9db94"],
@@ -27,6 +56,7 @@ function createRecoveryView({ el, act, pickFolder, scanLabel, plural, pageInfo, 
 
   function chooseScan(value) {
     selector.value = value;
+    feedback.textContent = "";
     offset = 0;
     search.value = filter.value = destination.value = "";
     el("recovery-body").hidden = true;
@@ -131,6 +161,8 @@ function createRecoveryView({ el, act, pickFolder, scanLabel, plural, pageInfo, 
       action === "rebuild" ? "Rebuild destination" : "Archive destination";
     submit.textContent = action === "rebuild" ? "Prepare rebuild" : "Prepare partial archive";
     form.hidden = !action;
+    el("map-export-block").hidden = action !== "rebuild";
+    download.disabled = busy;
     el("recovery-archives").hidden = !!action;
     el("recovery-rows").innerHTML = data.rows
       .map(
@@ -170,6 +202,7 @@ function createRecoveryView({ el, act, pickFolder, scanLabel, plural, pageInfo, 
   }
   async function load() {
     const request = ++ticket;
+    download.disabled = true;
     clearTimeout(debounce);
     submit.disabled = true;
     const status = el("recovery-message");
