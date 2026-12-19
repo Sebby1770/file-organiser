@@ -8,6 +8,7 @@ from .projects import ProjectStore
 from .archives import ArchiveService
 from .coverage import Coverage
 from .rebuild import plan_rebuild
+from .recovery_map import RecoveryMap, export_map
 
 
 def add_commands(parser):
@@ -24,6 +25,49 @@ def add_commands(parser):
     register.add_argument("folder", type=Path)
     register.add_argument("--label", default="")
     commands.add_parser("list")
+    write = commands.add_parser(
+        "map-export",
+        help="Save a private, portable recovery map without overwriting a file.",
+    )
+    write.add_argument("id")
+    write.add_argument("scan")
+    write.add_argument("output", type=Path)
+    for name, desc in [
+        ("map-inspect", "Preview coverage from archive ownership markers."),
+        ("map-check", "Read every selected copy and check its SHA-256."),
+        ("map-plan", "Prepare a recovery, including on a fresh installation."),
+    ]:
+        cmd = commands.add_parser(name, help=desc)
+        cmd.add_argument("map", type=Path)
+        cmd.add_argument(
+            "--folder",
+            action="append",
+            type=Path,
+            default=[],
+            help="Archive or parent folder. Repeat to add drives.",
+        )
+        cmd.add_argument(
+            "--omit",
+            action="append",
+            default=[],
+            help="Ignore an archive ID. Repeat to simulate multiple losses.",
+        )
+        cmd.add_argument(
+            "--checksum", help="Require this previously reviewed map checksum."
+        )
+        if name == "map-plan":
+            cmd.add_argument("destination", type=Path)
+            cmd.add_argument(
+                "--allow-partial",
+                action="store_true",
+                help="Explicitly allow a partial plan with documented exclusions.",
+            )
+        if name == "map-check":
+            cmd.add_argument(
+                "--redact",
+                action="store_true",
+                help="Print only aggregate counts, time and method.",
+            )
     recover = commands.add_parser(
         "import-archive", help="Verify and reopen an archive using a private manifest."
     )
@@ -169,6 +213,23 @@ def run_command(args):
             exclude=args.exclude,
             since=args.since,
         )
+    elif command == "map-export":
+        payload = export_map(store, args.id, args.scan)
+        with args.output.open("xb") as output:
+            output.write(payload)
+        result = {"checksum": json.loads(payload)["checksum"], "path": str(args.output)}
+    elif command in ("map-inspect", "map-check", "map-plan"):
+        recovery = RecoveryMap(args.map, args.folder, args.checksum, args.omit)
+        if command == "map-inspect":
+            result = recovery.inspect()
+        elif command == "map-check":
+            result = recovery.check()
+            if args.redact:
+                result = result["report"]
+        else:
+            result = recovery.plan(
+                store, args.destination, allow_partial=args.allow_partial
+            )
     elif command == "coverage":
         result = Coverage(store, args.id, args.scan).review(
             args.search, args.state, args.offset

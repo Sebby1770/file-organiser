@@ -153,12 +153,12 @@ def _safe_desktop_delete(path: Path, advice: dict[str, Any] | None) -> tuple[boo
     return True, "advised delete"
 
 
-def _pick_folder() -> str | None:
-    """Native folder dialog. Returns a path or None if cancelled."""
+def _pick_folder(*, file=False) -> str | None:
+    """Native path dialog. Returns a path or None if cancelled."""
     try:
         if sys.platform == "darwin":
             out = subprocess.check_output(
-                ["osascript", "-e", "POSIX path of (choose folder)"],
+                ["osascript", "-e", "POSIX path of (choose file)" if file else "POSIX path of (choose folder)"],
                 stderr=subprocess.DEVNULL,
             )
             return out.decode().strip()
@@ -168,12 +168,13 @@ def _pick_folder() -> str | None:
                     "powershell",
                     "-NoProfile",
                     "-Command",
-                    "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if ($f.ShowDialog() -eq 'OK') { $f.SelectedPath }",
+                    "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; if ($f.ShowDialog() -eq 'OK') { $f.FileName }"
+                    if file else "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.FolderBrowserDialog; if ($f.ShowDialog() -eq 'OK') { $f.SelectedPath }",
                 ]
             )
             text = out.decode().strip()
             return text or None
-        out = subprocess.check_output(["zenity", "--file-selection", "--directory"], stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(["zenity", "--file-selection"] + ([] if file else ["--directory"]), stderr=subprocess.DEVNULL)
         return out.decode().strip()
     except (subprocess.CalledProcessError, FileNotFoundError, OSError):
         try:
@@ -182,7 +183,7 @@ def _pick_folder() -> str | None:
 
             root = tk.Tk()
             root.withdraw()
-            chosen = filedialog.askdirectory()
+            chosen = filedialog.askopenfilename() if file else filedialog.askdirectory()
             root.destroy()
             return chosen or None
         except Exception:
@@ -210,6 +211,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         STATE.organize_busy = False
 
     from .coverage import Coverage
+    from .recovery_map import export_map
     from .project_api import ProjectController
     projects = ProjectController()
 
@@ -262,6 +264,11 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                         self._download(json.dumps(projects.archives.manifest(qs.get("job", "")),indent=2).encode(), "application/json", "private-archive-manifest.json")
                     elif path == "/api/projects/snapshot":
                         self._download(json.dumps(projects.store.storage_snapshot(qs.get("project", ""),qs.get("scan")),indent=2).encode(), "application/json", "storage-snapshot.json")
+                    elif path == "/api/projects/recovery-report":
+                        self._download(projects.recovery_report(qs.get("task")).encode(), "text/html; charset=utf-8", "recovery-check.html")
+                    elif path == "/api/projects/recovery-map":
+                        payload = export_map(projects.store, qs.get("project"), qs.get("scan"))
+                        self._download(payload, "application/json", "private-recovery-map.json")
                     elif path == "/api/projects/coverage":
                         report = Coverage(projects.store, qs.get("project"), qs.get("scan")).review(
                             qs.get("search",""), qs.get("state",""), int(qs.get("offset","0"))
@@ -531,7 +538,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                 self._json(self._zoom(body))
                 return
             if route == "/api/pick":
-                chosen = _pick_folder()
+                chosen = _pick_folder(file=True) if body.get("file") is True else _pick_folder()
                 if not chosen:
                     self._json({"ok": False, "error": "cancelled"})
                     return

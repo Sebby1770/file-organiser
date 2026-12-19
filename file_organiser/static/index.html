@@ -27,6 +27,7 @@
         </label>
         <button id="project-refresh" class="btn ghost" type="button">Refresh</button>
         <div class="spacer"></div>
+        <button type="button" class="quiet" data-dialog="portable">Recover from map</button>
         <button type="button" class="quiet" data-dialog="archive-import">Reopen archive</button>
         <button type="button" class="btn ghost" data-dialog="project-setup">+ New project</button>
       </div>
@@ -40,6 +41,7 @@
           <p class="lede">Choose a folder to track changes, prepare an archive and restore individual files. Your originals stay in place.</p>
           <div class="hero-actions">
             <button class="btn" type="button" data-dialog="project-setup">Add a project</button>
+            <button type="button" class="btn ghost" data-dialog="portable">Recover from map</button>
             <button type="button" class="btn ghost" data-dialog="archive-import">Reopen an archive</button>
           </div>
         </div>
@@ -179,6 +181,13 @@
                 <button type="button" class="btn ghost" id="recovery-archives" data-view="archives" hidden>Review archive jobs</button>
               </section>
             </div>
+            <section id="map-export-block" class="sheet-card map-export" hidden>
+              <div><h3>Take this milestone with you</h3>
+                <p class="meta">Keep a private map with your backups to recover on another computer. It includes relative filenames, checksums and archive IDs. Store the file contents separately.</p>
+                <p id="map-export-status" role="status"></p>
+              </div>
+              <button type="button" id="map-export" class="btn ghost">Save private map</button>
+            </section>
             <section class="sheet-card recovery-files">
               <header class="card-title"><h3>File coverage</h3>
                 <div class="recovery-filter">
@@ -303,6 +312,83 @@
       <div class="dialog-actions"><button type="button" class="btn ghost" data-dismiss>Cancel</button><button class="btn" type="submit">Add project</button></div>
     </form>
   </dialog>
+  <dialog id="portable" class="studio-dialog" aria-labelledby="portable-title">
+    <header class="portable-heading">
+      <div>
+        <p class="eyebrow">Portable recovery</p>
+        <h2 id="portable-title">Recover from a map</h2>
+        <p class="meta">Bring the private map and the archive folders. You can start on a new computer.</p>
+      </div>
+      <button type="button" class="btn ghost" data-dismiss id="map-close">Close</button>
+    </header>
+    <fieldset id="map-inputs">
+      <div class="map-inputs">
+        <div>
+          <label for="map-path">Private recovery map</label>
+          <div class="map-entry">
+            <input id="map-path" placeholder="Path to the .json file" spellcheck="false">
+            <button type="button" class="btn ghost" id="map-pick">Browse</button>
+          </div>
+        </div>
+        <div>
+          <label for="map-first">Archive or parent folder</label>
+          <div id="map-locations"></div>
+          <button type="button" class="quiet" id="map-add">+ Add another location</button>
+        </div>
+      </div>
+      <div class="map-start">
+        <button type="button" class="btn" id="map-inspect">Find archives</button>
+        <p class="meta">Use a trusted map. A checksum detects changes but cannot identify the author.</p>
+      </div>
+    </fieldset>
+    <p id="map-error" role="alert"></p>
+    <div class="map-live"><span role="status" id="map-status"></span>
+      <button type="button" class="quiet" hidden id="map-stop">Cancel check</button>
+    </div>
+    <section id="map-results" hidden>
+      <div class="map-overview">
+        <div class="map-score">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="52" stroke="#49685b" fill="none" stroke-width="10"/>
+            <circle id="map-ring" cx="60" cy="60" r="52" stroke="#b9db94" fill="none" stroke-width="10" pathLength="100" transform="rotate(-90 60 60)"/>
+          </svg>
+          <strong id="map-percent"></strong>
+        </div>
+        <div class="map-summary">
+          <p class="eyebrow" id="map-basis"></p>
+          <h3 id="map-total"></h3>
+          <p id="map-caption"></p>
+        </div>
+        <div class="map-counts">
+          <span><b id="map-redundant"></b> With extra copies</span>
+          <span><b id="map-missing"></b> Unavailable</span>
+        </div>
+      </div>
+      <details class="map-info"><summary id="map-identity"></summary>
+        <p class="meta">Compare this checksum with a trusted record of the original map.</p><code id="map-checksum"></code>
+      </details>
+      <div class="card-title"><h3>Archive selection</h3><button type="button" class="quiet" id="map-all" hidden>Select all available</button></div>
+      <p class="meta">Uncheck an archive to simulate losing it. “Only copy” counts files that depend on that archive within this selection.</p>
+      <div id="map-archives"></div>
+      <div id="map-suggestion" hidden><span id="map-advice"></span><button type="button" class="quiet" id="map-select">Try this selection</button></div>
+      <details id="map-issues" hidden><summary id="map-issue-title"></summary><ul id="map-issue-rows"></ul></details>
+      <div class="map-start">
+        <button type="button" class="btn ghost" id="map-check">Test recovery</button>
+        <button type="button" class="quiet" id="map-report" hidden>Save printable report</button>
+        <p class="meta" id="map-method">Read every selected copy and verify SHA-256. No files will be copied.</p>
+      </div>
+      <form id="map-plan">
+        <label for="map-output">Recovery destination</label>
+        <div class="map-entry">
+          <input id="map-output" required placeholder="Existing folder outside your archives" spellcheck="false">
+          <button type="button" class="btn ghost" id="map-browse-output">Browse</button>
+        </div>
+        <label id="map-partial-label" hidden><input id="map-partial" type="checkbox"> Allow an incomplete recovery and list every excluded file for review.</label>
+        <div class="map-start"><button class="btn" id="map-prepare" type="submit">Prepare recovery</button>
+          <p class="meta">Review the verified files and destination before approving a new folder.</p></div>
+      </form>
+    </section>
+  </dialog>
   <dialog id="archive-import" class="studio-dialog" aria-labelledby="import-heading">
     <h2 id="import-heading">Reopen an archive</h2>
     <p class="meta">Use a trusted private manifest and a folder with its ownership marker. The app checks every included file before allowing a restore.</p>
@@ -349,6 +435,7 @@
   <script src="/duplicate_review.js"></script>
   <script src="/app.js"></script>
   <script src="/recovery.js"></script>
+  <script src="/portable.js"></script>
   <script src="/projects.js"></script>
 </body>
 </html>

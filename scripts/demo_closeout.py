@@ -17,6 +17,7 @@ from file_organiser.archives import ArchiveService
 from file_organiser.projects import ProjectStore
 from file_organiser.coverage import Coverage
 from file_organiser.rebuild import plan_rebuild
+from file_organiser.recovery_map import RecoveryMap, export_map, check_report
 
 CRASH = """
 import os, sys
@@ -37,6 +38,8 @@ def exercise_recovery(service, project, scan, source, drive, original_job):
     service.run(partial["id"], approve=True, expected_digest=partial["plan_digest"])
     destination = source.parent / "Rebuilt"
     destination.mkdir()
+    private = source.parent / "Private recovery map.json"
+    private.write_bytes(export_map(store, project, scan))
     offline = source.rename(source.parent / "Offline sample")
     try:
         plan = plan_rebuild(store, project, scan, destination)
@@ -45,6 +48,18 @@ def exercise_recovery(service, project, scan, source, drive, original_job):
             raise RuntimeError("Expected both verified sample archives")
         result = service.run(
             plan["id"], approve=True, expected_digest=plan["plan_digest"]
+        )
+        clean = ProjectStore(source.parent / "Fresh installation")
+        recovery = RecoveryMap(private, [drive])
+        check = recovery.check()
+        if check["report"]["recoverable"] != 5 or clean.projects():
+            raise RuntimeError("Unexpected portable check")
+        (source.parent / "Recovery check.html").write_text(
+            check_report(check["report"]), encoding="utf-8"
+        )
+        portable = recovery.plan(clean, destination)
+        restored = ArchiveService(clean).run(
+            portable["id"], approve=True, expected_digest=portable["plan_digest"]
         )
     finally:
         offline.rename(source)
@@ -60,8 +75,13 @@ def exercise_recovery(service, project, scan, source, drive, original_job):
         not result["verified"]
         or result["files"] != 5
         or hashes(Path(result["target"])) != hashes(source)
+        or not restored["verified"]
+        or hashes(Path(restored["target"])) != hashes(source)
     ):
         raise RuntimeError("Rebuilt delivery differs from the sample source")
+    print(
+        "Portable recovery passed with a new database and no working folder. Open Recovery check.html for the results."
+    )
     (source.parent / "Rebuild report.html").write_text(
         service.receipt(result["id"], include_label=False), encoding="utf-8"
     )

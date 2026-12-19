@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Export a private recovery map and rebuild on a new installation from relocated archive folders.
+- Test all selected copies, simulate losing an archive, try a smaller verified selection and save a printable report without filenames or IDs.
+- Recover a verified subset with explicit consent when a full recovery is impossible. Review every exclusion and resume interrupted transfers.
+- Added `project map-export`, `project map-inspect`, `project map-check` and `project map-plan`.
+
 - Inspect coverage for a complete project scan and open the archive behind each file.
 - Prepare a partial archive of uncovered files in the latest scan.
 - Rebuild a saved version from multiple verified archives while the original folder is offline. Review the sources and destination before copying and resume after interruptions.

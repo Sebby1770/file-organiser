@@ -8,7 +8,7 @@
 
 ![Project overview showing storage by file type, changes and recent archive checks on a sample project](evidence/project-overview.png)
 
-[Rebuild a saved version](#rebuild-a-saved-version) · [Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
+[Recover on a new computer](#recover-on-a-new-computer) · [Rebuild a saved version](#rebuild-a-saved-version) · [Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
 
 File Organiser is a local desktop utility that scans a folder you choose and explains likely cleanup candidates in three buckets:
 
@@ -19,6 +19,22 @@ File Organiser is a local desktop utility that scans a folder you choose and exp
 The desktop app does not upload filenames or files. Review and Keep cannot move through its Trash endpoints. Delete rows move only after selection and confirmation, using the operating-system Trash; if Trash fails, nothing is permanently deleted as a fallback.
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
+
+## Recover on a new computer
+
+A **private recovery map** tells File Organiser which archive copies can reconstruct a saved project. Prepare it while you still have the original project database. Take the map and your archive folders to another installation, even if the drives have changed names and the original computer is unavailable.
+
+1. **Save the map.** In **Projects → Recovery**, select a full scan with complete recorded coverage and choose **Save private map**. Export again after adding new archives. Keep the map separately from the archive drives.
+2. **Find the copies.** On the receiving computer, choose **Projects → Recover from map**. Select the JSON map and one or more archive folders or their immediate parents. Keep each hidden `.file-organiser-owner` marker intact. Select a renamed archive directly. The app checks only the supplied folders and expected child names.
+3. **Rehearse a loss.** Uncheck an archive to see which files depend on it. Initial matches use folder markers. Choose **Test recovery** to read every selected copy and compare SHA-256. Inspect failures, try the suggested smaller selection and test again. The suggestion preserves the observed coverage but may use more archives than the mathematical minimum. Keep redundant backups.
+4. **Share the result.** Save a printable HTML report with counts, bytes, method and check time. It excludes filenames, folder paths and archive IDs. Copies can share a drive. A check describes the files at that moment.
+5. **Recover.** Choose a separate destination and prepare a plan. Review the included files, source folders and exclusions before approval. A full recovery stops if any file lacks a good copy. To retrieve what remains, explicitly allow partial recovery. The plan and receipt identify the incomplete result. After copying, scan the new project to continue working.
+
+[See a recovery check with a damaged copy](evidence/portable-recovery.png) · [Download the sample report](evidence/sample-recovery-check.html) · [Reproduce the offline test](evidence/README.md#rebuild-a-delivery)
+
+**Keep maps private.** A map contains relative filenames, file sizes, checksums, archive IDs and scan information. It contains no file contents, absolute paths, project labels or notes. Its checksum detects changes. It cannot authenticate who created the map. Obtain a trusted map and, where possible, compare the checksum with a separately stored original. Recovery still requires the actual archive files.
+
+Maps support up to 128 MiB of JSON, 500,000 files, 2,048 archive IDs and 64 selected locations. Export rejects ambiguous or non-portable names, including case and Unicode normalisation collisions, Windows device names and reserved metadata paths. The [regular-file and filesystem limits](#verified-project-archives) apply.
 
 ## Rebuild a saved version
 
@@ -97,6 +113,22 @@ python -m file_organiser project rebuild-plan PROJECT_ID SCAN_ID /Volumes/Recove
 python -m file_organiser project review REBUILD_JOB_ID
 python -m file_organiser project run REBUILD_JOB_ID --approve --plan-digest REBUILD_DIGEST
 ```
+
+### Portable recovery from the command line
+
+Save the map before losing access to the database. The export command refuses to overwrite an existing file. Copy the map to the receiving machine and replace `CHECKSUM` with the value printed on export.
+
+```bash
+python -m file_organiser project map-export PROJECT_ID SCAN_ID delivery.json
+python -m file_organiser project map-inspect delivery.json --folder ./archives --checksum CHECKSUM
+python -m file_organiser project map-check delivery.json --folder ./archives --checksum CHECKSUM --redact
+python -m file_organiser project map-plan delivery.json ./retrieval --folder ./archives --checksum CHECKSUM
+python -m file_organiser project review JOB_ID
+python -m file_organiser project review JOB_ID --excluded
+python -m file_organiser project run JOB_ID --approve --plan-digest REVIEWED_DIGEST
+```
+
+Repeat `--folder` to check multiple drives. Use `--omit ARCHIVE_ID` to simulate an unavailable archive. The default check returns per-archive results, suggested IDs and up to 20 sample issues. Use `--redact` for aggregate JSON. Only use `map-plan --allow-partial` when you are prepared to accept missing files.
 
 ## Storage Review Kit
 

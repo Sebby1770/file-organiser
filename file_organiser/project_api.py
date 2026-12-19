@@ -6,6 +6,7 @@ import threading
 import uuid
 from .projects import ProjectStore
 from .rebuild import plan_rebuild
+from .recovery_map import RecoveryMap, check_report
 from .archives import ArchiveService
 
 
@@ -77,6 +78,16 @@ class ProjectController:
             )
         return result
 
+    def recovery_report(self, ticket):
+        with self.lock:
+            if (
+                self.task.get("id") != ticket
+                or self.task.get("status") != "complete"
+                or self.task["result"].get("kind") != "map-check"
+            ):
+                raise ValueError("Run a fresh recovery check to export the report.")
+            return check_report(self.task["result"]["report"])
+
     def post(self, body):
         for key in (
             "action",
@@ -91,12 +102,40 @@ class ProjectController:
             "since",
             "note",
             "manifest",
+            "checksum",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
         action = body.get("action")
         project_id = body.get("project")
         job_id = body.get("job")
+        if action in ("map-inspect", "map-check", "map-plan"):
+            if action != "map-inspect" and not body.get("checksum"):
+                raise ValueError("Inspect the recovery map before continuing.")
+
+            def read_map():
+                return RecoveryMap(
+                    body.get("manifest", ""),
+                    body.get("folders", []),
+                    body.get("checksum"),
+                    body.get("omit", []),
+                )
+
+            if action == "map-inspect":
+                return read_map().inspect()
+            if action == "map-check":
+                return self.start(
+                    lambda: read_map().check(self.stop.is_set, self.progress)
+                )
+            return self.start(
+                lambda: read_map().plan(
+                    self.store,
+                    body.get("destination", ""),
+                    allow_partial=body.get("allow_partial") is True,
+                    cancelled=self.stop.is_set,
+                    progress=self.progress,
+                )
+            )
         if action == "import":
             return self.start(
                 lambda: self.archives.import_archive(
