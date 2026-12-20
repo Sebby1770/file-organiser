@@ -104,6 +104,14 @@ class ProjectStore:
                 CREATE TABLE IF NOT EXISTS exclusions (
                     job TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL,
                     PRIMARY KEY(job,path));
+                CREATE TABLE IF NOT EXISTS check_runs (
+                    id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
+                    status TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS check_items (
+                    run TEXT NOT NULL, position INTEGER NOT NULL, job TEXT NOT NULL,
+                    digest TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
+                    files INTEGER NOT NULL, bytes INTEGER NOT NULL, checked TEXT,
+                    PRIMARY KEY(run,position), UNIQUE(run,job));
                 CREATE TABLE IF NOT EXISTS milestones (
                     scan TEXT PRIMARY KEY, label TEXT NOT NULL, note TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS scan_details (
@@ -135,9 +143,10 @@ class ProjectStore:
             db.close()
 
     @contextmanager
-    def exclusive(self):
+    def exclusive(self, *, checks=False):
         """An OS-held lock releases automatically after process termination."""
-        with (self.directory / "operations.lock").open("a+b") as handle:
+        lock = "archive-checks.lock" if checks else "operations.lock"
+        with (self.directory / lock).open("a+b") as handle:
             if os.name == "nt":
                 import msvcrt
 

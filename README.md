@@ -4,9 +4,11 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Track project changes, rebuild saved versions from verified archives and review disk cleanup locally.**
+**Find an earlier edit across projects, see what a storage failure would put at risk and check your archives locally.**
 
-![Project overview showing storage by file type, changes and recent archive checks on a sample project](evidence/project-overview.png)
+[Try the interactive storage loss demo](https://sebby1770.github.io/file-organiser/studio.html) · [Use Studio](#studio-library) · [Run the desktop preview](#run-the-source-preview)
+
+![Studio showing six synthetic projects, storage locations and recorded coverage for 27 files](evidence/studio-library.png)
 
 [Recover on a new computer](#recover-on-a-new-computer) · [Rebuild a saved version](#rebuild-a-saved-version) · [Compare milestones](#compare-milestones) · [Make a verified archive](#verified-project-archives) · [Try the sample project](#verified-project-archives)
 
@@ -19,6 +21,38 @@ File Organiser is a local desktop utility that scans a folder you choose and exp
 The desktop app does not upload filenames or files. Review and Keep cannot move through its Trash endpoints. Delete rows move only after selection and confirmation, using the operating-system Trash; if Trash fails, nothing is permanently deleted as a fallback.
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
+
+## Studio library
+
+Open **Studio → Explore sample** to try six small projects in a separate temporary library. The app creates synthetic files and verifies real archives. Choose **Return to my library** to switch back. Sample mode allows inspection and verification. Restoring files requires a regular project or the separate demo below.
+
+1. Select **Archive bay** in the simulator. Ten files across two projects lose their last recorded match. **See files at risk** opens those paths directly. Reset the simulation and try losing the whole volume. All three folders share it.
+2. Choose **Find files** or press **⌘K** or **Ctrl+K** in Studio. Search for `Trailer.mov` to compare two archived cuts. Open `Credits.txt` and choose **Find identical contents** to locate archived copies by SHA-256 across projects.
+3. To retrieve a version in your own library, select a copy and a separate destination folder. **Prepare restore** checks the selected file. Review the proposed path, then approve the copy. The app writes into a new folder and verifies the result.
+4. In **Archive checks**, set an age threshold or select copies manually. Review the total bytes before starting. A batch re-reads the archive contents, can be paused, and keeps its results across restarts. Reconnect missing destinations and retry outstanding checks. Completed checks are skipped on retry.
+5. **Save report** exports aggregate counts without paths, project names or identifiers. A simulated outage is labelled in the report.
+
+**How to read the numbers.** The overview compares saved paths, sizes and metadata fingerprints with verified archives from the same project and source identity. A newer incomplete scan, subfolder refresh or changed project root excludes a project until its next full scan. Conflicting hashes count as a gap. The catalogue keeps older verified versions searchable, including imported archives and rebuilds. An earlier edit can appear in history while the latest file still has a coverage gap.
+
+Coverage is a historical observation. A disconnected destination retains its last successful observation and its failed connection appears in the check history. Rescan the source after changes and run archive checks before relying on the copies. Recorded filesystem IDs can change, and several volumes can share one physical device. The simulator only changes the calculation.
+
+### Studio from the command line
+
+Use `project studio` to look up location IDs and archive job IDs. Replace the uppercase placeholders below. The catalogue returns up to 50 paths per page and accepts `--offset`, `--project` and `--digest`. The `gaps` filter includes changed files that have an older archived version. The `unarchived` filter finds paths with no verified version.
+
+```bash
+python -m file_organiser project studio --days 30
+python -m file_organiser project studio --without LOCATION_ID --report > simulation.html
+python -m file_organiser project catalog --state lost --without LOCATION_ID
+python -m file_organiser project catalog --state gaps
+python -m file_organiser project catalog Trailer --state versions
+python -m file_organiser project versions PROJECT_ID Delivery/Trailer.mov
+python -m file_organiser project check-archives JOB_ID ANOTHER_JOB_ID
+python -m file_organiser project check-runs
+python -m file_organiser project resume-checks RUN_ID
+```
+
+To try the full restore flow with disposable data, run `python scripts/demo_studio.py ./sample-library --serve` in a source checkout. Use a new directory. The script writes a printable report and starts the desktop with a separate library. Select the first cut of the trailer and use the generated `Retrieval` folder as the destination. The sample files contain test bytes.
 
 ## Recover on a new computer
 

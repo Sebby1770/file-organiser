@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/library.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to workspace</a>
@@ -15,11 +16,107 @@
     <a class="brand" href="#main"><span class="brand-mark" aria-hidden="true"></span> File Organiser</a>
     <nav class="modes" aria-label="Workspace">
       <button id="storage-mode" aria-pressed="true">Storage cleanup</button>
+      <button id="studio-mode" aria-pressed="false">Studio</button>
       <button id="project-mode" aria-pressed="false">Projects</button>
     </nav>
     <span class="local"><i></i> Local workspace</span>
   </div></header>
   <main id="main">
+    <section id="studio-area" class="project-area" aria-label="Studio library" hidden>
+      <header class="lib-heading">
+        <div><h1>Studio library</h1><p id="lib-intro" class="meta">Across all your projects</p></div>
+        <div class="studio-actions">
+          <button id="lib-sample" type="button" class="quiet">Explore sample</button>
+          <button id="lib-refresh" type="button" class="btn ghost">Refresh</button>
+          <button id="lib-report" type="button" class="btn ghost">Save report</button>
+          <button id="lib-new" type="button" class="btn" data-dialog="project-setup">+ New project</button>
+        </div>
+      </header>
+      <div id="lib-example" class="lib-alert" hidden>Sample library · Six synthetic projects in temporary storage. Search, simulate a loss or run checks. Your own library stays separate.</div>
+      <nav id="lib-nav" aria-label="Studio tools">
+        <button data-library="portfolio" aria-pressed="true">Overview</button>
+        <button data-library="find" aria-pressed="false">Find files</button>
+        <button data-library="checks" aria-pressed="false">Archive checks</button>
+        <button type="button" id="lib-shortcut" class="quiet">Search all projects <kbd>⌘ K</kbd></button>
+      </nav>
+      <p id="lib-message" role="status" class="meta"></p>
+      <div id="lib-busy" class="lib-alert" hidden><span id="lib-progress"></span><button id="lib-pause" class="quiet">Pause operation</button></div>
+      <section id="lib-empty" class="sheet-card" hidden>
+        <h2>Bring your projects together</h2>
+        <p>Find previous versions, see which files depend on a single archive and test the copies you have.</p>
+        <div class="studio-actions"><button class="btn" data-dialog="project-setup">Add your first project</button><button class="btn ghost" id="lib-try">Explore six sample projects</button></div>
+      </section>
+      <div id="lib-body" hidden>
+        <section data-library-panel="portfolio">
+          <div class="lib-panels">
+            <article class="sheet-card lib-coverage">
+              <p class="eyebrow" id="lib-caption">Recorded archive coverage</p>
+              <div class="lib-chart-row">
+                <div class="lib-chart"><svg id="lib-ring" viewBox="0 0 140 140" aria-hidden="true"></svg><div><strong id="lib-percent"></strong><small id="lib-ratio"></small></div></div>
+                <div id="lib-legend"></div>
+              </div>
+              <p id="lib-basis"></p>
+            </article>
+            <article class="sheet-card lib-loss">
+              <header class="card-title"><h2>Storage loss simulator</h2><button id="lib-reset" class="quiet" hidden>Reset</button></header>
+              <p class="meta">Choose a location to see what would lose its last recorded match.</p>
+              <label for="lib-without" class="lib-sr">Simulate unavailable storage</label>
+              <select id="lib-without"></select>
+              <div id="lib-sites"></div>
+              <div id="lib-impact" hidden aria-live="polite"></div>
+              <p class="meta">Uses saved filesystem IDs. Volumes may share physical storage. No drives are read or disconnected.</p>
+            </article>
+          </div>
+          <article class="sheet-card lib-board">
+            <header class="card-title">
+              <h2 id="lib-project-count">Projects</h2>
+              <div class="studio-actions">
+                <input type="search" id="lib-filter" aria-label="Filter projects" placeholder="Filter projects">
+                <select id="lib-state" aria-label="Project status"><option value="">All projects</option><option value="gaps">Coverage gaps</option><option value="scan">Scan required</option><option value="due">Checks due</option><option value="issues">Needs attention</option><option value="affected">Affected by loss</option></select>
+              </div>
+            </header>
+            <div class="lib-row lib-project-row lib-columns" aria-hidden="true"><span>Project</span><span>Inventory</span><span>Files matched</span><span>Review</span><span></span></div>
+            <div id="lib-projects"></div>
+            <p class="meta">Only the latest complete full scans of the registered folders contribute to coverage. Matching is based on saved paths and metadata. Test your archives to check the actual contents.</p>
+          </article>
+        </section>
+        <section data-library-panel="find" hidden>
+          <article class="sheet-card">
+            <header class="card-title"><h2>Find files across projects</h2></header>
+            <p class="meta">Search the latest full inventories and previously verified archives, including earlier versions and removed paths.</p>
+            <div class="lib-query">
+              <input id="lib-text" type="search" placeholder="File name or relative path" aria-label="Search all files">
+              <select id="lib-project" aria-label="Search project"></select>
+              <select id="lib-scope" aria-label="File history"><option value="">All files</option><option value="archived">Any archived version</option><option value="history">Archive history only</option><option value="versions">Multiple versions</option><option value="unarchived">No archived version</option><option value="gaps">Coverage gaps</option><option value="local">Only on original volume</option><option value="conflict">Conflicting copies</option><option value="lost" disabled>At risk in simulation</option></select>
+            </div>
+            <p class="lib-alert" id="lib-context" hidden></p>
+            <button class="quiet" id="lib-digest" hidden></button>
+            <div class="lib-row lib-file-row lib-columns" aria-hidden="true"><span>Relative path</span><span>Project</span><span>Latest scan</span><span>Archive history</span><span></span></div>
+            <div id="lib-hits"></div>
+            <div class="pager"><button class="btn ghost" id="lib-prev">Previous</button><span id="lib-page"></span><button class="btn ghost" id="lib-next">Next</button></div>
+          </article>
+        </section>
+        <section data-library-panel="checks" hidden>
+          <article class="sheet-card">
+            <header class="card-title"><h2>Verify archive contents</h2>
+              <label class="lib-inline">Checks due after <select id="lib-days"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
+            </header>
+            <p class="meta" id="lib-due"></p>
+            <div class="lib-toolbar">
+              <button id="lib-pick-due" class="quiet">Select due</button>
+              <button id="lib-pick-all" class="quiet">Select all</button>
+              <button id="lib-pick-none" class="quiet">Clear</button>
+              <span class="spacer"></span><span class="meta" id="lib-selection"></span>
+              <button id="lib-review" type="button" class="btn">Review checks</button>
+            </div>
+            <div id="lib-jobs"></div>
+          </article>
+          <article class="sheet-card lib-log"><header class="card-title"><h2>Verification history</h2><button class="quiet" id="lib-reload">Refresh runs</button></header>
+            <div id="lib-history"></div>
+          </article>
+        </section>
+      </div>
+    </section>
     <section id="project-area" class="project-area" aria-label="Projects and verified archives" hidden>
       <div class="library">
         <label class="chooser">Project
@@ -312,6 +409,23 @@
       <div class="dialog-actions"><button type="button" class="btn ghost" data-dismiss>Cancel</button><button class="btn" type="submit">Add project</button></div>
     </form>
   </dialog>
+  <dialog class="studio-dialog" id="lib-version" aria-labelledby="lib-filename">
+    <header class="card-title"><p class="eyebrow">File history</p><button class="btn ghost" type="button" data-dismiss>Close</button></header>
+    <h2 id="lib-filename"></h2><p class="meta" id="lib-owner"></p>
+    <div id="lib-versions"></div>
+    <form id="lib-restore" hidden>
+      <label>Restore destination<input id="lib-target" required placeholder="A separate existing folder"></label>
+      <div class="studio-actions"><button type="button" id="lib-browse" class="btn ghost">Browse</button><button id="lib-prepare" class="btn" type="submit">Prepare restore</button></div>
+      <p class="meta">The selected copy will be checked. Review the new plan before copying.</p>
+    </form>
+    <p role="alert"></p>
+  </dialog>
+  <dialog class="studio-dialog" id="lib-confirm" aria-labelledby="lib-confirm-title">
+    <p class="eyebrow">Archive checks</p><h2 id="lib-confirm-title"></h2>
+    <p class="meta" id="lib-confirm-text"></p><div id="lib-confirm-jobs"></div>
+    <p role="alert"></p>
+    <div class="dialog-actions"><button class="btn ghost" data-dismiss autofocus>Cancel</button><button id="lib-start" class="btn">Start verification</button></div>
+  </dialog>
   <dialog id="portable" class="studio-dialog" aria-labelledby="portable-title">
     <header class="portable-heading">
       <div>
@@ -436,6 +550,7 @@
   <script src="/app.js"></script>
   <script src="/recovery.js"></script>
   <script src="/portable.js"></script>
+  <script src="/library.js"></script>
   <script src="/projects.js"></script>
 </body>
 </html>

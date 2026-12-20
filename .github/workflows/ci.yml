@@ -38,6 +38,9 @@ jobs:
       - name: Replay the studio closeout demonstration
         if: matrix.python-version == '3.12'
         run: python scripts/demo_closeout.py ./studio-demo --rebuild
+      - name: Exercise the multi-project studio
+        if: matrix.python-version == '3.12'
+        run: python scripts/demo_studio.py ./sample-library
       - name: Build and exercise the packaged desktop
         if: matrix.python-version == '3.12'
         run: |
@@ -55,10 +58,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test project history
-        run: node --test tests/storage_project.test.cjs
+      - name: Test project history and public Studio demo
+        run: node --test tests/storage_project.test.cjs tests/studio.test.cjs
       - name: Check desktop and site
         run: |
+          node --check file_organiser/static/library.js
           node --check file_organiser/static/projects.js
           node --check file_organiser/static/recovery.js
           node --check file_organiser/static/portable.js
