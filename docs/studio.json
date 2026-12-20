@@ -1,0 +1,194 @@
+{
+  "sites": [
+    "Archive bay",
+    "Edit suite",
+    "Field kit"
+  ],
+  "projects": [
+    {
+      "name": "Atlantic light",
+      "files": [
+        [
+          "Audio/Surf.wav",
+          [
+            0
+          ]
+        ],
+        [
+          "Credits.txt",
+          [
+            0
+          ]
+        ],
+        [
+          "Delivery/Trailer.mov",
+          [
+            2
+          ]
+        ],
+        [
+          "Reels/Harbour.mov",
+          [
+            0
+          ]
+        ],
+        [
+          "Reels/Swell.mov",
+          [
+            0
+          ]
+        ],
+        [
+          "Storyboard.pdf",
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "Ceramics catalogue",
+      "files": [
+        [
+          "Cache/Thumbnails.tmp",
+          []
+        ],
+        [
+          "Catalogue.pdf",
+          [
+            0
+          ]
+        ],
+        [
+          "Credits.txt",
+          [
+            0
+          ]
+        ],
+        [
+          "Photos/Clay.jpg",
+          [
+            0
+          ]
+        ],
+        [
+          "Photos/Glaze.jpg",
+          [
+            0
+          ]
+        ],
+        [
+          "Photos/Porcelain.jpg",
+          [
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "Forest field notes",
+      "files": [
+        [
+          "Credits.txt",
+          [
+            1,
+            2
+          ]
+        ],
+        [
+          "Guide.pdf",
+          [
+            1,
+            2
+          ]
+        ],
+        [
+          "Interviews.mov",
+          [
+            1,
+            2
+          ]
+        ],
+        [
+          "Music.wav",
+          [
+            1,
+            2
+          ]
+        ],
+        [
+          "Photos/Canopy.jpg",
+          [
+            1,
+            2
+          ]
+        ],
+        [
+          "Session.wav",
+          [
+            1,
+            2
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "Letterpress annual",
+      "files": [
+        [
+          "Covers/Ink.jpg",
+          []
+        ],
+        [
+          "Covers/Type.jpg",
+          []
+        ],
+        [
+          "Credits.txt",
+          []
+        ],
+        [
+          "Invoice.pdf",
+          []
+        ],
+        [
+          "Layout.pdf",
+          []
+        ]
+      ]
+    },
+    {
+      "name": "Night radio",
+      "files": [
+        [
+          "Audio/Night.wav",
+          [
+            2
+          ]
+        ],
+        [
+          "Audio/Outro.wav",
+          [
+            2
+          ]
+        ],
+        [
+          "Credits.txt",
+          [
+            2
+          ]
+        ],
+        [
+          "Mix.wav",
+          [
+            2
+          ]
+        ]
+      ]
+    },
+    {
+      "name": "Winter research",
+      "files": []
+    }
+  ]
+}

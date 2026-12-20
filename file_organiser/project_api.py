@@ -8,16 +8,23 @@ from .projects import ProjectStore
 from .rebuild import plan_rebuild
 from .recovery_map import RecoveryMap, check_report
 from .archives import ArchiveService
+from .checks import ArchiveChecks
+from .studio import Studio
 
 
 class ProjectController:
     def __init__(self):
         self.store = ProjectStore()
         self.archives = ArchiveService(self.store)
+        self.studio = Studio(self.store)
+        self.sample = None
+        self.sample_lock = threading.Lock()
+        self.checks = ArchiveChecks(self.store)
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.task = {"status": "idle"}
         try:
+            self.checks.reconcile()
             with self.store.exclusive():
                 self.store.execute(
                     "UPDATE scans SET status='interrupted' WHERE status='running'"
@@ -78,6 +85,29 @@ class ProjectController:
             )
         return result
 
+    def studio_view(self, sample):
+        if not sample:
+            return self.studio
+        if not self.sample:
+            raise ValueError("Open the sample studio first.")
+        return self.sample
+
+    def create_sample(self):
+        from pathlib import Path
+        import tempfile
+        from .studio_sample import create_demo
+
+        with self.sample_lock:
+            if not self.sample:
+                self._sample_folder = tempfile.TemporaryDirectory(
+                    prefix="organiser-studio-"
+                )
+                store, *_ = create_demo(
+                    Path(self._sample_folder.name) / "Sample library"
+                )
+                self.sample = Studio(store)
+        return {"sample": True}
+
     def recovery_report(self, ticket):
         with self.lock:
             if (
@@ -103,12 +133,30 @@ class ProjectController:
             "note",
             "manifest",
             "checksum",
+            "run",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
         action = body.get("action")
         project_id = body.get("project")
         job_id = body.get("job")
+        if action == "studio-sample":
+            return self.create_sample()
+        if action in ("studio-check", "studio-resume"):
+            checks = ArchiveChecks(self.studio_view(body.get("sample") is True).store)
+
+            def work():
+                run = (
+                    checks.create(body.get("targets"))
+                    if action == "studio-check"
+                    else body.get("run")
+                )
+                result = checks.run(run, self.stop.is_set, self.progress)
+                result["sample"] = body.get("sample") is True
+                result.pop("items")
+                return result
+
+            return self.start(work)
         if action in ("map-inspect", "map-check", "map-plan"):
             if action != "map-inspect" and not body.get("checksum"):
                 raise ValueError("Inspect the recovery map before continuing.")

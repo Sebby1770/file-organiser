@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from .projects import ProjectStore
 from .archives import ArchiveService
+from .checks import ArchiveChecks
+from .studio import Studio, studio_report
 from .coverage import Coverage
 from .rebuild import plan_rebuild
 from .recovery_map import RecoveryMap, export_map
@@ -25,6 +27,65 @@ def add_commands(parser):
     register.add_argument("folder", type=Path)
     register.add_argument("--label", default="")
     commands.add_parser("list")
+    studio = commands.add_parser(
+        "studio", help="Review all project inventories and model a storage loss."
+    )
+    studio.add_argument(
+        "--days",
+        type=int,
+        default=30,
+        help="Age at which an archive check becomes due.",
+    )
+    studio.add_argument(
+        "--without", default="", help="Folder or volume ID from the studio summary."
+    )
+    studio.add_argument(
+        "--report", action="store_true", help="Print an aggregate HTML report."
+    )
+    catalog = commands.add_parser(
+        "catalog",
+        help="Search inventories and verified archive history across projects.",
+    )
+    catalog.add_argument("search", nargs="?", default="")
+    catalog.add_argument("--project", default="")
+    catalog.add_argument(
+        "--state",
+        choices=[
+            "archived",
+            "history",
+            "versions",
+            "unarchived",
+            "lost",
+            "gaps",
+            "local",
+            "conflict",
+        ],
+        default="",
+    )
+    catalog.add_argument(
+        "--without",
+        default="",
+        help="Simulate a folder or volume loss with --state lost.",
+    )
+    catalog.add_argument("--digest", default="")
+    catalog.add_argument("--offset", type=int, default=0)
+    versions = commands.add_parser(
+        "versions", help="Show archived file versions and locations."
+    )
+    versions.add_argument("id")
+    versions.add_argument("path")
+    batch = commands.add_parser(
+        "check-archives", help="Recheck the contents of selected verified archives."
+    )
+    batch.add_argument("jobs", nargs="+")
+    history = commands.add_parser(
+        "check-runs", help="List recent verification runs or show a run's results."
+    )
+    history.add_argument("run", nargs="?")
+    resume = commands.add_parser(
+        "resume-checks", help="Resume or retry the unfinished archives in a batch."
+    )
+    resume.add_argument("run")
     write = commands.add_parser(
         "map-export",
         help="Save a private, portable recovery map without overwriting a file.",
@@ -213,6 +274,34 @@ def run_command(args):
             exclude=args.exclude,
             since=args.since,
         )
+    elif command == "studio":
+        result = Studio(store).overview(args.without, args.days)
+        if args.report:
+            print(studio_report(result))
+            return 0
+    elif command == "catalog":
+        result = Studio(store).search(
+            args.search,
+            args.project,
+            args.state,
+            args.offset,
+            args.digest,
+            args.without,
+        )
+    elif command == "versions":
+        result = Studio(store).versions(args.id, args.path)
+    elif command == "check-runs":
+        checks = ArchiveChecks(store)
+        result = checks.detail(args.run) if args.run else checks.history()
+    elif command == "check-archives":
+        checks = ArchiveChecks(store)
+        targets = [
+            {"job": key, "plan_digest": archive.job(key)["plan_digest"]}
+            for key in args.jobs
+        ]
+        result = checks.run(checks.create(targets))
+    elif command == "resume-checks":
+        result = ArchiveChecks(store).run(args.run)
     elif command == "map-export":
         payload = export_map(store, args.id, args.scan)
         with args.output.open("xb") as output:
@@ -259,4 +348,9 @@ def run_command(args):
         print(archive.receipt(args.job))
         return 0
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if (
+        command in ("check-archives", "resume-checks")
+        and result["status"] != "complete"
+    ):
+        return 1
     return 0

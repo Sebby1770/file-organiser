@@ -60,12 +60,45 @@
     saveResponse,
   });
   const portable = createPortableRecovery({ el, call, refresh, pickFolder, plural, saveResponse });
+  const library = createStudioLibrary({
+    el,
+    call,
+    refresh,
+    plural,
+    formatDate,
+    saveResponse,
+    pickFolder,
+    async go(id, panel, job) {
+      choose(id);
+      mode(true);
+      await refresh();
+      view(panel);
+      if (job) openJob(job);
+      else window.scrollTo(0, 0);
+    },
+    async restore(id, job, path, destination) {
+      await call({ action: "restore", job, paths: [path], destination });
+      el("lib-version").close();
+      choose(id);
+      mode(true);
+      view("archives");
+      await refresh();
+    },
+  });
   function mode(projects) {
-    el("storage-area").hidden = projects;
-    el("project-area").hidden = !projects;
+    const studio = projects === "studio";
+    el("studio-area").hidden = !studio;
+    el("storage-area").hidden = !!projects;
+    el("project-area").hidden = projects !== true;
     el("storage-mode").setAttribute("aria-pressed", String(!projects));
-    el("project-mode").setAttribute("aria-pressed", String(projects));
+    el("project-mode").setAttribute("aria-pressed", String(projects === true));
+    el("studio-mode").setAttribute("aria-pressed", String(studio));
+    try {
+      sessionStorage.setItem("workspaceMode", studio ? "studio" : projects ? "projects" : "storage");
+    } catch {}
+    library.show(studio);
   }
+  el("studio-mode").onclick = () => mode("studio");
   el("project-mode").onclick = () => {
     mode(true);
     refresh();
@@ -186,9 +219,10 @@
     if (firstLoad) {
       firstLoad = false;
       if (!project && data.projects.length) {
-        let saved;
+        let saved, workspace;
         try {
           saved = sessionStorage.getItem("activeProject");
+          workspace = sessionStorage.getItem("workspaceMode");
         } catch {}
         choose((data.projects.find((row) => row.id === saved) || data.projects[0]).id);
         if (
@@ -198,7 +232,11 @@
           !scanning &&
           !location.hash
         )
-          mode(true);
+          mode(
+            workspace === "studio" || (!workspace && data.projects.length > 1 && !saved)
+              ? "studio"
+              : workspace !== "storage",
+          );
         return refresh();
       }
     }
@@ -208,6 +246,7 @@
     document.querySelector(".library").hidden = !data.projects.length;
     busy = data.task.status === "running";
     portable.update(data.task);
+    library.update(data.task);
     el("project-pause").hidden = !busy;
     el("project-scan").disabled = !project || busy;
     el("first-scan-button").disabled = busy;
@@ -236,7 +275,11 @@
               : "Operation completed."),
         !!data.task.error,
       );
-      if (result?.status === "planned" && result.project === project && activeView === "recovery") {
+      if (
+        result?.status === "planned" &&
+        result.project === project &&
+        ["recovery", "archives"].includes(activeView)
+      ) {
         focusJob = result.id;
         el("job-filter").value = "";
         view("archives");

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added Studio with multi-project archive coverage, simulated folder and volume outages, file-level impact and private HTML reports.
+- Search saved inventories, earlier versions and identical archived contents across projects. Prepare a single-file restore from a selected copy.
+- Queue archive checks by age or selection. Pause, reconnect offline destinations and resume unfinished work after a restart.
+- Explore six synthetic projects from the desktop, run the same workflows through the CLI or try the public storage simulator.
+
 - Export a private recovery map and rebuild on a new installation from relocated archive folders.
 - Test all selected copies, simulate losing an archive, try a smaller verified selection and save a printable report without filenames or IDs.
 - Recover a verified subset with explicit consent when a full recovery is impossible. Review every exclusion and resume interrupted transfers.

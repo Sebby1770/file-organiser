@@ -211,6 +211,8 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
         STATE.organize_busy = False
 
     from .coverage import Coverage
+    from .studio import studio_report
+    from .checks import ArchiveChecks
     from .recovery_map import export_map
     from .project_api import ProjectController
     projects = ProjectController()
@@ -255,7 +257,27 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                     self._json({"ok": False, "error": "invalid local app session"}, 403)
                     return
                 try:
-                    if path == "/api/projects/receipt":
+                    if path in ("/api/projects/studio","/api/projects/studio-report","/api/projects/catalog","/api/projects/versions","/api/projects/checks"):
+                        studio = projects.studio_view(qs.get("sample")=="1")
+                    if path in ("/api/projects/studio","/api/projects/studio-report"):
+                        view = studio.overview(qs.get("without",""),qs.get("days",30))
+                        if path.endswith("-report"):
+                            self._download(studio_report(view).encode(), "text/html; charset=utf-8", "studio-report.html")
+                        else:
+                            self._json({"ok": True,**view})
+                    elif path == "/api/projects/catalog":
+                        matches = studio.search(qs.get("search",""),qs.get("project",""),
+                                qs.get("state",""),qs.get("offset",0),qs.get("digest",""),qs.get("without",""))
+                        self._json({"ok":True,**matches})
+                    elif path == "/api/projects/versions":
+                        self._json({"ok":True,**studio.versions(qs.get("project"),qs.get("path"))})
+                    elif path == "/api/projects/checks":
+                        checks = ArchiveChecks(studio.store)
+                        if qs.get("run"):
+                            self._json({"ok":True,**checks.detail(qs.get("run"))})
+                        else:
+                            self._json({"ok":True,"runs":checks.history()})
+                    elif path == "/api/projects/receipt":
                         self._download(projects.archives.receipt(qs.get("job", ""),qs.get("label")=="1").encode(), "text/html; charset=utf-8", "archive-verification.html")
                     elif path == "/api/projects/report-preview":
                         fields = projects.archives.report_fields(qs.get("job",""),qs.get("label")=="1")

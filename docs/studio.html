@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Studio storage loss simulator · File Organiser</title>
+  <meta name="description" content="Try losing an archive folder in a sample studio. See which projects still have copies, then inspect the exact files left without a match.">
+  <link rel="canonical" href="https://sebby1770.github.io/file-organiser/studio.html">
+  <meta property="og:title" content="What if an archive went offline?">
+  <meta property="og:description" content="Test a six-project studio against a storage failure in your browser.">
+  <meta property="og:image" content="https://sebby1770.github.io/file-organiser/og.png">
+  <meta property="og:image:alt" content="File Organiser — Know what to delete. Keep what matters.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="File Organiser Studio">
+  <meta name="twitter:description" content="Explore a simulated storage loss across six sample projects.">
+  <meta name="twitter:image" content="https://sebby1770.github.io/file-organiser/og.png">
+  <meta name="twitter:image:alt" content="File Organiser — Know what to delete. Keep what matters.">
+  <link rel="icon" href="./icon.jpg">
+  <link rel="stylesheet" href="./site.css">
+  <link rel="stylesheet" href="./studio.css">
+  <script src="./studio.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to simulator</a>
+  <header class="site-header">
+    <a class="brand" href="./"><img src="./icon.jpg" alt="" width="32" height="32"><span>File Organiser</span></a>
+    <nav aria-label="Primary navigation"><a href="./">Product</a><a href="./studio.html" aria-current="page">Studio</a><a href="./safety.html">Safety</a><a href="./guide.html">Guide</a></nav>
+    <a class="nav-cta" href="./install.html">Get the preview</a>
+  </header>
+  <main class="section-shell" id="main">
+    <section class="lead">
+      <p class="eyebrow">Interactive demo &nbsp; / &nbsp; Studio library</p>
+      <h1>What if an archive <span>went offline?</span></h1>
+      <p>Switch off a folder to see which files would lose their last matching copy. This example uses six sample projects and never reads your files.</p>
+    </section>
+    <noscript>Enable JavaScript to run the simulator or try Studio in the desktop preview.</noscript>
+    <p id="loading" role="status">Opening sample records…</p>
+    <section id="lab" hidden aria-label="Archive simulator">
+      <div class="controls">
+        <div class="section-heading"><h2>Archive folders</h2><button id="reset" type="button">Reset</button></div>
+        <div id="switches"></div>
+        <button id="whole" type="button">Simulate loss of the entire volume</button>
+        <p class="hint">All three folders share one volume. Try switching off Edit suite, then Field kit. Watch Forest field notes.</p>
+      </div>
+      <div class="result">
+        <div class="section-heading"><h2>File coverage</h2><small id="state"></small></div>
+        <div aria-live="polite" aria-atomic="true">
+          <p id="score"></p><div id="meter" aria-hidden="true"></div>
+          <div id="legend"></div>
+        </div>
+        <div id="projects"></div>
+        <p class="hint">Open a project to inspect its files. Each square represents a file in the latest full scan.</p>
+      </div>
+    </section>
+    <section class="cta">
+      <div><h2>Try the full library on your computer.</h2><p>Open Studio and choose Explore sample to search archived versions and run real checksum checks. Use a project of your own to prepare a restore.</p></div>
+      <a class="button primary" href="./install.html">Get File Organiser</a>
+    </section>
+  </main>
+</body>
+</html>

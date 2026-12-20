@@ -64,6 +64,10 @@ def digest_file(path, cancelled=lambda: False):
     return digest.hexdigest()
 
 
+class ArchiveUnavailable(ValueError):
+    """A queued verification could not open its recorded archive."""
+
+
 class ArchiveService:
     def __init__(self, store=None):
         self.store = store or ProjectStore()
@@ -868,9 +872,14 @@ class ArchiveService:
         self._state(job_id, row["path"], "verified")
         checkpoint("verified", row["path"])
 
-    def verify(self, job_id, cancelled=lambda: False):
+    def verify(
+        self, job_id, cancelled=lambda: False, *, expected_plan=None, progress=None
+    ):
         with self.store.exclusive():
             job = self.job(job_id)
+            if expected_plan is not None:
+                if expected_plan != job["plan_digest"]:
+                    raise ValueError("Archive plan changed since the check was queued.")
             if not job["approved"]:
                 raise ValueError("This archive has not been copied.")
             if job["plan_digest"] != self.plan_digest(job_id):
@@ -879,6 +888,15 @@ class ArchiveService:
                     (job_id,),
                 )
                 raise ValueError("Plan integrity check failed.")
+            # Keep the previous observation if the destination is disconnected.
+            # An unexpected folder identity or invalid marker still fails verification.
+            if expected_plan is not None:
+                try:
+                    Path(job["destination"]).lstat()
+                except FileNotFoundError as exc:
+                    raise ArchiveUnavailable(
+                        "Destination offline. Reconnect it and retry."
+                    ) from exc
             self.store.execute(
                 "UPDATE jobs SET status='verifying',verified=NULL,error='' WHERE id=?",
                 (job_id,),
@@ -886,7 +904,9 @@ class ArchiveService:
             failures = []
             try:
                 target = self._location(job)
-                for row in self.operations(job_id):
+                for index, row in enumerate(self.operations(job_id), 1):
+                    if cancelled():
+                        raise InterruptedError("Verification paused.")
                     try:
                         path = validate_source_path(target, target / row["path"])
                         if digest_file(path, cancelled) != row["digest"]:
@@ -897,6 +917,10 @@ class ArchiveService:
                             raise
                         self._state(job_id, row["path"], "mismatch")
                         failures.append(row["path"])
+                    if progress and (
+                        index == 1 or index % 100 == 0 or index == job["files"]
+                    ):
+                        progress(index)
                 if failures:
                     raise ValueError(
                         f"{len(failures)} files failed verification. First failure: {failures[0]}"

@@ -4,6 +4,12 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 [Project overview](project-overview.png) · [Compare milestones](milestone-changes.png) · [Watch the earlier 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
 
+## Explore six projects
+
+[Studio library screenshot](studio-library.png) · [Interactive outage demo](https://sebby1770.github.io/file-organiser/studio.html)
+
+Run `python scripts/demo_studio.py ./sample-library --serve` with a new directory. The example starts with 21 matches among 27 scanned files. Losing Archive bay removes ten matches. Losing Edit suite alone removes none, because Field kit also contains the field recordings. The public demo can combine folder outages. Its fixture comes from `python scripts/studio_example.py`, which always uses fresh synthetic projects. Automated tests compare the public paths and folder assignments with verified local archives.
+
 ## Rebuild a delivery
 
 Run `python scripts/demo_closeout.py ./recovery-demo --rebuild --serve` with a new folder. The demo deliberately leaves a cache file out of the first usable archive. It then identifies this single gap, copies that file separately and temporarily renames its synthetic working folder. With the original path unavailable, the app rebuilds the delivery from the two verified archives. The script restores the sample folder name and independently compares the relative paths and SHA-256 hashes of all five files. Open **Projects → Recovery** to inspect the result or read `Rebuild report.html` in the demo directory.

@@ -74,6 +74,8 @@ def smoke(binary, root):
             or b"createRecoveryView" not in request("/recovery.js")
             or b"createPortableRecovery" not in request("/portable.js")
             or b".composition" not in request("/studio.css")
+            or b"createStudioLibrary" not in request("/library.js")
+            or b".lib-chart" not in request("/library.css")
         ):
             raise RuntimeError("Missing packaged assets")
         headers["X-File-Organiser-Token"] = token.group(1).decode("ascii")
@@ -220,8 +222,36 @@ def smoke(binary, root):
             raise RuntimeError("Portable recovery differs")
         if action(action="scan", project=copy["project"])["files"] != 3:
             raise RuntimeError("Recovered project includes internal files")
+        studio = json.loads(request("/api/projects/studio"))
+        if studio["totals"]["projects"] < 2:
+            raise RuntimeError("Studio library missing projects")
+        versions = json.loads(
+            request(
+                "/api/projects/versions?project=" + copy["project"] + "&path=check.txt"
+            )
+        )
+        if (
+            not versions["versions"]
+            or not json.loads(request("/api/projects/catalog?search=check.txt"))["rows"]
+        ):
+            raise RuntimeError("Recovered file missing from Studio")
+        batch = action(
+            action="studio-check",
+            targets=[{"job": copy["id"], "plan_digest": copy["plan_digest"]}],
+        )
+        if batch["status"] != "complete" or b"check.txt" in request(
+            "/api/projects/studio-report"
+        ):
+            raise RuntimeError("Archive check or Studio report failed")
+        action(action="studio-sample")
+        sample = json.loads(request("/api/projects/studio?sample=1"))
+        if (
+            sample["totals"]["projects"] != 6
+            or json.loads(request("/api/projects/studio"))["totals"] != studio["totals"]
+        ):
+            raise RuntimeError("Sample library isolation failed")
         print(
-            "Packaged scan, archive, verification, receipt, restore, offline rebuild and portable recovery passed."
+            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery and Studio passed."
         )
     finally:
         if sys.platform == "win32":
