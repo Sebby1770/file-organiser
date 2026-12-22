@@ -1,18 +1,35 @@
 "use strict";
 
 // Read only the synthetic fixture shipped with the site.
-function simulate(example, offline) {
+function simulate(example, offline, spare = new Set()) {
+  let plannedBytes = 0;
+  let protectedFiles = 0;
   const counts = { matched: 0, lost: 0, gap: 0 };
   const projects = example.projects.map(({ name, files }) => {
-    const rows = files.map(([path, locations]) => {
+    const rows = files.map(([path, locations, size]) => {
+      const key = JSON.stringify([name, path]);
+      const planned = spare.has(key);
+      if (planned) {
+        plannedBytes += size;
+        protectedFiles++;
+      }
       const available = locations.filter((index) => !offline.has(index));
-      const status = !locations.length ? "gap" : available.length ? "matched" : "lost";
+      const status = planned || available.length ? "matched" : locations.length ? "lost" : "gap";
       counts[status]++;
-      return { path, status, available };
+      return { key, path, status, available, planned };
     });
     return { name, rows };
   });
-  return { projects, counts };
+  return { projects, counts, plannedBytes, protectedFiles };
+}
+
+// Freeze the chosen paths so a new failure scenario tests the same plan.
+function addCopies(view, status, spare) {
+  for (const project of view.projects) {
+    for (const file of project.rows) {
+      if (file.status === status) spare.add(file.key);
+    }
+  }
 }
 
 function openStudio(example) {
@@ -24,6 +41,7 @@ function openStudio(example) {
     return node;
   };
   const offline = new Set();
+  const spare = new Set();
   const labels = { matched: "matched", lost: "newly exposed", gap: "already unmatched" };
   const controls = example.sites.map((name, index) => {
     const button = make("button");
@@ -55,7 +73,26 @@ function openStudio(example) {
     return { strip, caption, list };
   });
   function render() {
-    const { projects, counts } = simulate(example, offline);
+    const view = simulate(example, offline, spare);
+    const { projects, counts, protectedFiles, plannedBytes } = view;
+    const bytes =
+      plannedBytes < 1048576
+        ? (plannedBytes / 1024).toFixed(1) + " KiB"
+        : (plannedBytes / 1048576).toFixed(2) + " MiB";
+    byId("spare-stats").textContent = protectedFiles
+      ? protectedFiles + " files planned · " + bytes
+      : "No copies planned";
+    byId("clear-plan").disabled = !protectedFiles;
+    for (const status of ["gap", "lost"]) {
+      const button = byId("add-" + status);
+      button.disabled = !counts[status];
+      button.textContent =
+        (status === "gap" ? "Fill gaps" : "Protect exposed files") + " (" + counts[status] + ")";
+      button.onclick = () => {
+        addCopies(view, status, spare);
+        render();
+      };
+    }
     controls.forEach(({ button, status }, i) => {
       status.textContent = offline.has(i) ? "Offline" : "Available";
       button.setAttribute("aria-checked", String(!offline.has(i)));
@@ -92,12 +129,18 @@ function openStudio(example) {
       for (const row of rows) {
         strip.append(make("i", "", row.status));
         const line = make("div", "", "file");
-        const status = row.available.map((i) => example.sites[i]).join(" + ") || labels[row.status];
+        const locations = row.available.map((i) => example.sites[i]);
+        if (row.planned) locations.push("Spare copy");
+        const status = locations.join(" + ") || labels[row.status];
         line.append(make("span", row.path), make("small", status, row.status === "lost" ? "risk" : ""));
         list.append(line);
       }
     });
   }
+  byId("clear-plan").onclick = () => {
+    spare.clear();
+    render();
+  };
   byId("whole").onclick = () => {
     controls.forEach((_, i) => offline.add(i));
     render();
@@ -111,7 +154,7 @@ function openStudio(example) {
   byId("lab").hidden = false;
 }
 
-if (typeof module !== "undefined") module.exports = { simulate };
+if (typeof module !== "undefined") module.exports = { simulate, addCopies };
 else
   fetch("./studio.json")
     .then((r) => r.json())

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/app.css">
   <link rel="stylesheet" href="/studio.css">
   <link rel="stylesheet" href="/library.css">
+  <link rel="stylesheet" href="/protection.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to workspace</a>
@@ -36,6 +37,7 @@
       <nav id="lib-nav" aria-label="Studio tools">
         <button data-library="portfolio" aria-pressed="true">Overview</button>
         <button data-library="find" aria-pressed="false">Find files</button>
+        <button data-library="protect" aria-pressed="false">Protect</button>
         <button data-library="checks" aria-pressed="false">Archive checks</button>
         <button type="button" id="lib-shortcut" class="quiet">Search all projects <kbd>⌘ K</kbd></button>
       </nav>
@@ -56,6 +58,7 @@
                 <div id="lib-legend"></div>
               </div>
               <p id="lib-basis"></p>
+              <button class="quiet" id="lib-protect">Plan protection →</button>
             </article>
             <article class="sheet-card lib-loss">
               <header class="card-title"><h2>Storage loss simulator</h2><button id="lib-reset" class="quiet" hidden>Reset</button></header>
@@ -94,6 +97,93 @@
             <div class="lib-row lib-file-row lib-columns" aria-hidden="true"><span>Relative path</span><span>Project</span><span>Latest scan</span><span>Archive history</span><span></span></div>
             <div id="lib-hits"></div>
             <div class="pager"><button class="btn ghost" id="lib-prev">Previous</button><span id="lib-page"></span><button class="btn ghost" id="lib-next">Next</button></div>
+          </article>
+        </section>
+        <section id="protect" data-library-panel="protect" hidden>
+          <div class="card-title pr-heading">
+            <h2 id="pr-title">Protection planner</h2>
+            <button id="pr-new" class="btn ghost" hidden>New plan</button>
+          </div>
+          <p id="pr-notice" role="status" hidden></p>
+          <div id="pr-build" class="pr-layout">
+            <article class="sheet-card">
+              <label>Protection goal
+                <select id="pr-goal">
+                  <option value="gaps">Fill archive gaps</option>
+                  <option value="loss">Protect against an outage</option>
+                  <option value="separate">Keep a copy on another volume</option>
+                </select>
+              </label>
+              <p class="meta" id="pr-explain"></p>
+              <fieldset id="pr-outage" hidden>
+                <legend>Simulate losing these locations together</legend>
+                <div id="pr-locations"></div>
+              </fieldset>
+              <div class="card-title pr-subhead"><h3>Projects</h3><button class="quiet" id="pr-all">Select all</button></div>
+              <div id="pr-rows"></div>
+              <p class="meta" id="pr-skipped"></p>
+            </article>
+            <aside>
+              <article class="sheet-card pr-forecast">
+                <p class="eyebrow" id="pr-caption">Projected archive matches</p>
+                <strong id="pr-score" aria-live="polite"></strong>
+                <svg id="pr-meter" viewBox="0 0 100 4" height="13" width="100%" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <div id="pr-legend"></div>
+                <p id="pr-selection"></p>
+              </article>
+              <article class="sheet-card pr-options">
+                <p id="pr-sample" hidden>Sample copies stay in a temporary vault. Your own library stays separate.</p>
+                <div id="pr-destination">
+                  <label for="pr-path">Destination folder</label>
+                  <div class="pr-line"><input id="pr-path" placeholder="Existing folder outside your projects"><button class="btn ghost" id="pr-browse">Browse</button></div>
+                </div>
+                <div class="pr-line">
+                  <label>Copy limit in MiB<input id="pr-budget" type="number" step="any" min="0" placeholder="Use available space"></label>
+                  <button class="btn ghost" id="pr-fit">Fit smallest first</button>
+                </div>
+                <p class="meta" id="pr-capacity"></p>
+                <p id="pr-caution" hidden></p>
+                <button id="pr-prepare" class="btn" disabled>Prepare plan</button>
+                <p class="meta">Reads selected files to calculate SHA-256. Copying requires a separate approval.</p>
+              </article>
+            </aside>
+          </div>
+          <div id="pr-review" hidden>
+            <div class="pr-layout">
+              <article class="sheet-card">
+                <h3 id="pr-files-title">Review files</h3>
+                <p id="pr-scope" class="meta"></p>
+                <label>Project<select id="pr-job"></select></label>
+                <p id="pr-folder" class="meta"></p>
+                <div class="pr-line">
+                  <input id="pr-text" type="search" placeholder="Find a path" aria-label="Search planned file paths">
+                  <select id="pr-filter" aria-label="Plan contents"><option value="">Selected files</option><option value="1">Excluded files</option></select>
+                </div>
+                <div id="pr-files" aria-live="polite"></div>
+                <div class="pager"><button id="pr-prev" class="btn ghost">Previous</button><span id="pr-page"></span><button id="pr-next" class="btn ghost">Next</button></div>
+              </article>
+              <aside>
+                <article class="sheet-card pr-forecast">
+                  <p class="eyebrow" id="pr-status"></p>
+                  <strong id="pr-total"></strong>
+                  <p id="pr-count"></p>
+                  <p id="pr-impact"></p>
+                </article>
+                <article class="sheet-card pr-options">
+                  <h3>Archive destination</h3>
+                  <p id="pr-target"></p>
+                  <div id="pr-jobs"></div>
+                  <p id="pr-warning" hidden></p>
+                  <p id="pr-proof" class="meta"></p>
+                  <button id="pr-approve" class="btn">Review and copy</button>
+                  <button id="pr-receipt" class="btn ghost">Save private summary</button>
+                </article>
+              </aside>
+            </div>
+          </div>
+          <article class="sheet-card pr-history">
+            <h3>Recent plans</h3>
+            <div id="pr-history"></div>
           </article>
         </section>
         <section data-library-panel="checks" hidden>
@@ -420,6 +510,12 @@
     </form>
     <p role="alert"></p>
   </dialog>
+  <dialog class="studio-dialog" id="pr-confirm" aria-labelledby="pr-confirm-title">
+    <p class="eyebrow">Studio protection</p><h2 id="pr-confirm-title">Approve the plan</h2>
+    <p id="pr-confirm-text"></p><p id="pr-confirm-path" class="meta"></p>
+    <p>Each project gets a separate archive folder. The original files stay in place. Completion requires a fresh read of the copies.</p>
+    <div class="dialog-actions"><button class="btn ghost" data-dismiss autofocus>Cancel</button><button class="btn" id="pr-start">Copy and verify</button></div>
+  </dialog>
   <dialog class="studio-dialog" id="lib-confirm" aria-labelledby="lib-confirm-title">
     <p class="eyebrow">Archive checks</p><h2 id="lib-confirm-title"></h2>
     <p class="meta" id="lib-confirm-text"></p><div id="lib-confirm-jobs"></div>
@@ -550,6 +646,7 @@
   <script src="/app.js"></script>
   <script src="/recovery.js"></script>
   <script src="/portable.js"></script>
+  <script src="/protection.js"></script>
   <script src="/library.js"></script>
   <script src="/projects.js"></script>
 </body>

@@ -17,6 +17,7 @@
     row.id.slice(0, 6);
   const jobLabel = (job) => {
     const policy = JSON.parse(job.policy);
+    if (policy.protection) return "Studio protection";
     if (policy.partial_recovery)
       return job.kind === "imported" ? "Reopened partial recovery" : "Partial recovery";
     if (job.kind === "rebuild" && policy.map_digest) return "Portable recovery";
@@ -907,11 +908,21 @@
       job.kind !== "imported" &&
       !["planning", "planning_failed", "verified"].includes(job.status)
     ) {
-      button(
-        job.approved ? "Resume / recheck copy" : "Approve and copy",
-        () => confirmPlan(job, policy),
-        busy,
-      );
+      if (policy.protection) {
+        button(
+          "Open protection plan",
+          () => {
+            library.openPlan(policy.protection);
+            mode("studio");
+          },
+          busy,
+        );
+      } else
+        button(
+          job.approved ? "Resume / recheck copy" : "Approve and copy",
+          () => confirmPlan(job, policy),
+          busy,
+        );
     }
     if (job.approved) button("Verify destination", () => act({ action: "verify", job: job.id }), busy);
     button("Preview verification report", () => previewReport(job.id), busy);

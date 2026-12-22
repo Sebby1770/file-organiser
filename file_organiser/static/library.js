@@ -53,6 +53,23 @@ function createStudioLibrary({
     if (!res.ok || !value.ok) throw Error(value.error || "Unable to read the library.");
     return value;
   }
+  const planner = createProtectionPlanner({
+    get,
+    call,
+    endpoint,
+    pickFolder,
+    saveResponse,
+    formatDate,
+    plural,
+    refresh,
+    isSample: () => sample,
+    isBusy: () => busy || loading,
+    reload: load,
+  });
+  $("protect").onclick = () => {
+    planner.create(without);
+    tab("protect");
+  };
   function settings() {
     return { without, days: $("days").value };
   }
@@ -92,6 +109,7 @@ function createStudioLibrary({
       .querySelectorAll("[data-library]")
       .forEach((node) => node.setAttribute("aria-pressed", String(node.dataset.library === name)));
     if (!data) return;
+    if (name === "protect") planner.show(data);
     if (name === "find") search();
     if (name === "checks") history();
     $("report").textContent = without ? "Save simulation" : "Save report";
@@ -165,6 +183,7 @@ function createStudioLibrary({
       $("without").append(group);
     }
     $("without").value = without;
+    $("protect").textContent = without && t.lost ? "Protect these files →" : "Plan protection →";
     $("without").disabled = !data.locations.length;
     $("scope").querySelector('[value="lost"]').disabled = !without;
     if (!without && $("scope").value === "lost") {
@@ -355,6 +374,7 @@ function createStudioLibrary({
     }
   }
   function controls() {
+    planner.controls();
     $("prepare").disabled = busy || !$("versions").querySelector("input:checked");
     $("review").disabled = loading || busy || !selection.size || selection.size > 1000;
     $("sample").disabled = $("try").disabled = busy || loading;
@@ -595,6 +615,7 @@ function createStudioLibrary({
         await call({ action: "studio-sample" });
       }
       sample = !sample;
+      planner.reset();
       selection.clear();
       without = digest = "";
       $("filter").value =
@@ -615,6 +636,11 @@ function createStudioLibrary({
     }
   };
   return {
+    openPlan(id) {
+      sample = false;
+      planner.reset(id);
+      page = "protect";
+    },
     show(visible) {
       ++generation;
       ++historyId;
@@ -624,13 +650,15 @@ function createStudioLibrary({
     },
     update(task) {
       busy = task.status === "running";
+      planner.update(task);
       controls();
       if (!active()) return;
       if (busy) {
         $("progress").textContent =
-          ticket === task.id && task.observed
+          planner.progress(task) ||
+          (ticket === task.id && task.observed
             ? "Checking files · " + num(task.observed) + " examined"
-            : "A project operation is running.";
+            : "A project operation is running.");
         if (page === "checks") history();
       } else if (ticket) {
         const done = task.id === ticket;

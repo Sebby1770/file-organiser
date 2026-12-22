@@ -212,6 +212,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
 
     from .coverage import Coverage
     from .studio import studio_report
+    from .protection import Protection, protection_report
     from .checks import ArchiveChecks
     from .recovery_map import export_map
     from .project_api import ProjectController
@@ -271,6 +272,20 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                         self._json({"ok":True,**matches})
                     elif path == "/api/projects/versions":
                         self._json({"ok":True,**studio.versions(qs.get("project"),qs.get("path"))})
+                    elif path in ("/api/projects/protection", "/api/projects/protection-report"):
+                        planner = Protection(projects.studio_view(qs.get("sample") == "1").store)
+                        key = qs.get("run")
+                        if path.endswith("-report"):
+                            report = protection_report(planner.detail(key))
+                            self._download(report.encode(), "text/html; charset=utf-8", "protection-report.html")
+                        elif qs.get("job"):
+                            result = planner.review(key, qs["job"], qs.get("search", ""),
+                                                    int(qs.get("offset", 0)), qs.get("excluded") == "1")
+                            self._json({"ok": True, **result})
+                        elif key:
+                            self._json({"ok":True, **planner.detail(key)})
+                        else:
+                            self._json({"ok":True, "plans":planner.history()})
                     elif path == "/api/projects/checks":
                         checks = ArchiveChecks(studio.store)
                         if qs.get("run"):

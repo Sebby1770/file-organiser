@@ -8,6 +8,7 @@ from .projects import ProjectStore
 from .archives import ArchiveService
 from .checks import ArchiveChecks
 from .studio import Studio, studio_report
+from .protection import GOALS, Protection, protection_report
 from .coverage import Coverage
 from .rebuild import plan_rebuild
 from .recovery_map import RecoveryMap, export_map
@@ -27,6 +28,51 @@ def add_commands(parser):
     register.add_argument("folder", type=Path)
     register.add_argument("--label", default="")
     commands.add_parser("list")
+    protect = commands.add_parser(
+        "protect", help="Plan and verify targeted archives across projects."
+    )
+    protection = protect.add_subparsers(dest="protection_command", required=True)
+    protection.add_parser("list", help="Show recent protection plans.")
+    for name in ("preview", "plan"):
+        subcommand = protection.add_parser(
+            name,
+            help="Estimate from records."
+            if name == "preview"
+            else "Prepare a reviewable plan without copying.",
+        )
+        subcommand.add_argument(
+            "destination", type=Path, nargs="?" if name == "preview" else None
+        )
+        subcommand.add_argument("--goal", choices=GOALS, default="gaps")
+        subcommand.add_argument(
+            "--without",
+            default="",
+            help="Comma-separated folder or volume IDs for --goal loss.",
+        )
+        if name == "plan":
+            selection = subcommand.add_mutually_exclusive_group(required=True)
+            selection.add_argument(
+                "--project",
+                action="append",
+                help="Select a project ID. Repeat for more.",
+            )
+            selection.add_argument(
+                "--all", action="store_true", help="Include every eligible project."
+            )
+            subcommand.add_argument("--budget", type=int, help="Maximum bytes to copy.")
+    inspect = protection.add_parser(
+        "review", help="Inspect jobs, selected paths or a private summary."
+    )
+    inspect.add_argument("id")
+    inspect.add_argument("--job")
+    inspect.add_argument("--excluded", action="store_true")
+    inspect.add_argument("--offset", type=int, default=0)
+    inspect.add_argument("--search", default="")
+    inspect.add_argument("--report", action="store_true")
+    execute = protection.add_parser("run", help="Approve or resume the reviewed plan.")
+    execute.add_argument("id")
+    execute.add_argument("--plan-digest", required=True)
+    execute.add_argument("--approve", action="store_true", required=True)
     studio = commands.add_parser(
         "studio", help="Review all project inventories and model a storage loss."
     )
@@ -37,7 +83,9 @@ def add_commands(parser):
         help="Age at which an archive check becomes due.",
     )
     studio.add_argument(
-        "--without", default="", help="Folder or volume ID from the studio summary."
+        "--without",
+        default="",
+        help="Comma-separated folder or volume IDs from the studio summary.",
     )
     studio.add_argument(
         "--report", action="store_true", help="Print an aggregate HTML report."
@@ -274,6 +322,30 @@ def run_command(args):
             exclude=args.exclude,
             since=args.since,
         )
+    elif command == "protect":
+        planner = Protection(store)
+        action = args.protection_command
+        if action == "list":
+            result = planner.history()
+        elif action == "preview":
+            result = planner.preview(args.goal, args.without, args.destination)
+        elif action == "plan":
+            result = planner.prepare(
+                args.destination, args.goal, args.without, args.project, args.budget
+            )
+        elif action == "review":
+            if args.report:
+                print(protection_report(planner.detail(args.id)))
+                return 0
+            result = (
+                planner.review(
+                    args.id, args.job, args.search, args.offset, args.excluded
+                )
+                if args.job
+                else planner.detail(args.id)
+            )
+        else:
+            result = planner.run(args.id, args.plan_digest, args.approve)
     elif command == "studio":
         result = Studio(store).overview(args.without, args.days)
         if args.report:
@@ -350,7 +422,7 @@ def run_command(args):
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if (
         command in ("check-archives", "resume-checks")
-        and result["status"] != "complete"
-    ):
+        or (command == "protect" and args.protection_command == "run")
+    ) and result["status"] != "complete":
         return 1
     return 0

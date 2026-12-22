@@ -31,19 +31,28 @@
     <section class="lead">
       <p class="eyebrow">Interactive demo &nbsp; / &nbsp; Studio library</p>
       <h1>What if an archive <span>went offline?</span></h1>
-      <p>Switch off a folder to see which files would lose their last matching copy. This example uses six sample projects and never reads your files.</p>
+      <p>Switch off an archive folder, plan a spare copy, then try another outage. Explore six sample projects without giving this page access to your files.</p>
     </section>
     <noscript>Enable JavaScript to run the simulator or try Studio in the desktop preview.</noscript>
     <p id="loading" role="status">Opening sample records…</p>
     <section id="lab" hidden aria-label="Archive simulator">
       <div class="controls">
-        <div class="section-heading"><h2>Archive folders</h2><button id="reset" type="button">Reset</button></div>
+        <div class="section-heading"><h2>Archive folders</h2><button id="reset" type="button">Restore folders</button></div>
         <div id="switches"></div>
         <button id="whole" type="button">Simulate loss of the entire volume</button>
-        <p class="hint">All three folders share one volume. Try switching off Edit suite, then Field kit. Watch Forest field notes.</p>
+        <p class="hint">All three folders share a volume. Try switching off Archive bay to expose ten files.</p>
+        <section id="spare" aria-labelledby="spare-title">
+          <div class="section-heading"><h2 id="spare-title">Plan a spare</h2><button id="clear-plan" type="button">Clear plan</button></div>
+          <p id="spare-stats" aria-live="polite"></p>
+          <div class="plan-buttons">
+            <button id="add-lost" type="button">Protect exposed files</button>
+            <button id="add-gap" type="button">Fill gaps</button>
+          </div>
+          <p class="hint">Model extra copies on a separate volume before the outage. Change the offline folders to test the same plan. No files are copied.</p>
+        </section>
       </div>
       <div class="result">
-        <div class="section-heading"><h2>File coverage</h2><small id="state"></small></div>
+        <div class="section-heading"><h2>Projected coverage</h2><small id="state"></small></div>
         <div aria-live="polite" aria-atomic="true">
           <p id="score"></p><div id="meter" aria-hidden="true"></div>
           <div id="legend"></div>
@@ -53,7 +62,7 @@
       </div>
     </section>
     <section class="cta">
-      <div><h2>Try the full library on your computer.</h2><p>Open Studio and choose Explore sample to search archived versions and run real checksum checks. Use a project of your own to prepare a restore.</p></div>
+      <div><h2>Try the full library on your computer.</h2><p>Open Studio and choose Explore sample. Try a protection plan, review the affected paths and verify real copies in temporary storage.</p></div>
       <a class="button primary" href="./install.html">Get File Organiser</a>
     </section>
   </main>

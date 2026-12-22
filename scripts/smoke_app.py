@@ -76,6 +76,8 @@ def smoke(binary, root):
             or b".composition" not in request("/studio.css")
             or b"createStudioLibrary" not in request("/library.js")
             or b".lib-chart" not in request("/library.css")
+            or b"createProtectionPlanner" not in request("/protection.js")
+            or b".pr-forecast" not in request("/protection.css")
         ):
             raise RuntimeError("Missing packaged assets")
         headers["X-File-Organiser-Token"] = token.group(1).decode("ascii")
@@ -250,8 +252,33 @@ def smoke(binary, root):
             or json.loads(request("/api/projects/studio"))["totals"] != studio["totals"]
         ):
             raise RuntimeError("Sample library isolation failed")
+        preview = action(action="protection-preview", sample=True)
+        selected = [p["id"] for p in preview["projects"] if p["files"]]
+        plan = action(action="protection-plan", sample=True, projects=selected)
+        if plan["files"] != 6 or any(
+            Path(job["target"]).exists() for job in plan["jobs"]
+        ):
+            raise RuntimeError("Protection preview changed the destination")
+        result = action(
+            action="protection-run",
+            sample=True,
+            run=plan["id"],
+            approve=True,
+            plan_digest=plan["digest"],
+        )
+        if (
+            result["status"] != "complete"
+            or result["verified_files"] != 6
+            or result["current"] != 27
+            or result["before"] != 21
+            or json.loads(request("/api/projects/studio"))["totals"] != studio["totals"]
+        ):
+            raise RuntimeError("Protection changes or isolation check failed")
+        report = request("/api/projects/protection-report?sample=1&run=" + plan["id"])
+        if b"Protection report" not in report or b"Letterpress" in report:
+            raise RuntimeError("Protection report unavailable or not private")
         print(
-            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery and Studio passed."
+            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery, Studio and protection plans passed."
         )
     finally:
         if sys.platform == "win32":

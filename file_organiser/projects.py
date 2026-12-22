@@ -104,6 +104,10 @@ class ProjectStore:
                 CREATE TABLE IF NOT EXISTS exclusions (
                     job TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL,
                     PRIMARY KEY(job,path));
+                CREATE TABLE IF NOT EXISTS protection_plans (
+                    id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
+                    digest TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL,
+                    error TEXT NOT NULL DEFAULT '');
                 CREATE TABLE IF NOT EXISTS check_runs (
                     id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
                     status TEXT NOT NULL);

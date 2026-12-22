@@ -152,7 +152,20 @@ class ArchiveService:
         since=None,
         expected_scan=None,
         gaps_only=False,
+        *,
+        protection=None,
     ):
+        if protection is not None and (
+            not expected_scan
+            or parent
+            or since
+            or paths is not None
+            or gaps_only
+            or categories is not None
+            or exclude
+            or not protection["files"]
+        ):
+            raise ValueError("Protection plans require a selected scope and full scan.")
         if gaps_only and (
             not expected_scan
             or parent
@@ -251,6 +264,9 @@ class ArchiveService:
                         "The inventory changed. Review the latest scan first."
                     )
                 policy["scan"] = scan["id"]
+                if protection is not None:
+                    policy["protection"] = protection["id"]
+                    policy["goal"] = protection["goal"]
                 if gaps_only:
                     policy["gaps_only"] = True
                 if since:
@@ -308,6 +324,11 @@ class ArchiveService:
                     if cancelled():
                         raise InterruptedError("Plan cancelled.")
                     reason = ""
+                    if (
+                        protection is not None
+                        and row["path"] not in protection["files"]
+                    ):
+                        reason = "Outside the selected protection goal"
                     if gaps_only:
                         if row["state"] == "conflict":
                             raise ValueError(
@@ -351,6 +372,12 @@ class ArchiveService:
                     digest = digest_file(path, cancelled)
                     if before != fingerprint(path):
                         raise ValueError("File changed while preparing the plan.")
+                    if protection is not None:
+                        expected = protection["files"][row["path"]]
+                        if expected is not None and digest != expected:
+                            raise ValueError(
+                                "Source differs from the recorded archive. Rescan and review before copying."
+                            )
                     if parent and digest != row["digest"]:
                         raise ValueError(
                             "Archive content has changed. Verify it before restoring."
@@ -362,6 +389,10 @@ class ArchiveService:
                 job = self.job(job_id)
                 if not job["files"]:
                     raise ValueError("The selected scope contains no regular files.")
+                if protection is not None and job["files"] != len(protection["files"]):
+                    raise ValueError(
+                        "The protection scope changed. Prepare a fresh plan."
+                    )
                 if paths is not None and job["files"] != len(set(paths)):
                     raise ValueError(
                         "Some selected restore paths were excluded or are absent from the manifest."
@@ -696,6 +727,8 @@ class ArchiveService:
         cancelled=lambda: False,
         checkpoint=lambda stage, path: None,
         expected_digest=None,
+        *,
+        protection_id=None,
     ):
         with self.store.exclusive():
             job = self.job(job_id)
@@ -707,6 +740,10 @@ class ArchiveService:
                 raise ValueError("This plan is incomplete. Prepare a new plan.")
             if not job["plan_digest"] or job["plan_digest"] != self.plan_digest(job_id):
                 raise ValueError("Plan integrity check failed. Prepare a new plan.")
+            if json.loads(job["policy"] or "{}").get("protection") != protection_id:
+                raise ValueError(
+                    "Review and approve this batch in Studio protection plans."
+                )
             if expected_digest is not None and expected_digest != job["plan_digest"]:
                 raise ValueError(
                     "The reviewed plan differs from this job. Review it again."

@@ -9,6 +9,7 @@ from .rebuild import plan_rebuild
 from .recovery_map import RecoveryMap, check_report
 from .archives import ArchiveService
 from .checks import ArchiveChecks
+from .protection import Protection
 from .studio import Studio
 
 
@@ -25,6 +26,7 @@ class ProjectController:
         self.task = {"status": "idle"}
         try:
             self.checks.reconcile()
+            Protection(self.store).reconcile()
             with self.store.exclusive():
                 self.store.execute(
                     "UPDATE scans SET status='interrupted' WHERE status='running'"
@@ -105,6 +107,8 @@ class ProjectController:
                 store, *_ = create_demo(
                     Path(self._sample_folder.name) / "Sample library"
                 )
+                self._sample_target = store.directory.parent / "Protection vault"
+                self._sample_target.mkdir()
                 self.sample = Studio(store)
         return {"sample": True}
 
@@ -134,6 +138,8 @@ class ProjectController:
             "manifest",
             "checksum",
             "run",
+            "goal",
+            "without",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
@@ -142,6 +148,42 @@ class ProjectController:
         job_id = body.get("job")
         if action == "studio-sample":
             return self.create_sample()
+        if action in ("protection-preview", "protection-plan", "protection-run"):
+            sample = body.get("sample", False)
+            if type(sample) is not bool:
+                raise ValueError("Choose a library.")
+            protection = Protection(self.studio_view(sample).store)
+            destination = body.get("destination", "")
+            if sample:
+                if destination or self._sample_target.resolve() != self._sample_target:
+                    raise ValueError("Sample plans use only the temporary vault.")
+                destination = str(self._sample_target)
+            goal, without = body.get("goal", "gaps"), body.get("without", "")
+            if action == "protection-preview":
+                return protection.preview(goal, without, destination)
+            if action == "protection-plan":
+                if not isinstance(body.get("projects"), list):
+                    raise ValueError("Select projects to prepare.")
+                return self.start(
+                    lambda: protection.prepare(
+                        destination,
+                        goal,
+                        without,
+                        body["projects"],
+                        body.get("budget"),
+                        self.stop.is_set,
+                        self.progress,
+                    )
+                )
+            return self.start(
+                lambda: protection.run(
+                    body.get("run"),
+                    body.get("plan_digest"),
+                    body.get("approve"),
+                    self.stop.is_set,
+                    self.progress,
+                )
+            )
         if action in ("studio-check", "studio-resume"):
             checks = ArchiveChecks(self.studio_view(body.get("sample") is True).store)
 
