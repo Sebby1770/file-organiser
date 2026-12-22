@@ -10,6 +10,12 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 Run `python scripts/demo_studio.py ./sample-library --serve` with a new directory. The example starts with 21 matches among 27 scanned files. Losing Archive bay removes ten matches. Losing Edit suite alone removes none, because Field kit also contains the field recordings. The public demo can combine folder outages. Its fixture comes from `python scripts/studio_example.py`, which always uses fresh synthetic projects. Automated tests compare the public paths and folder assignments with verified local archives.
 
+## Verify a protection plan
+
+In **Studio → Explore sample**, choose **Archive bay** and **Protect these files**. The [planner](protection-planner.png) should select five files each from Atlantic light and Ceramics catalogue. Prepare the plan, inspect both projects and confirm the copy. The result should show ten verified files and a simulated increase from 11 to 21 matches among 27 files. The destination is isolated temporary storage. To cover the remaining six files, choose **New plan → Fill archive gaps**.
+
+The [browser demo](https://sebby1770.github.io/file-organiser/studio.html) models a spare on another volume. Switch off Archive bay, protect the ten exposed files, then fill the six existing gaps. Simulating a whole-volume outage now leaves the 16 planned files matched. The demo uses synthetic paths and byte counts. It never copies files.
+
 ## Rebuild a delivery
 
 Run `python scripts/demo_closeout.py ./recovery-demo --rebuild --serve` with a new folder. The demo deliberately leaves a cache file out of the first usable archive. It then identifies this single gap, copies that file separately and temporarily renames its synthetic working folder. With the original path unavailable, the app rebuilds the delivery from the two verified archives. The script restores the sample folder name and independently compares the relative paths and SHA-256 hashes of all five files. Open **Projects → Recovery** to inspect the result or read `Rebuild report.html` in the demo directory.

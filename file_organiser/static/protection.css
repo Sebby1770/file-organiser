@@ -1,0 +1,69 @@
+/* Protection planning and archive review share the Studio palette and sizing. */
+#studio-area #lib-protect { color:#ffcf8a; padding:7px 0 0; }
+#studio-area #lib-protect:hover { text-decoration:underline; }
+#protect { overflow-wrap:anywhere; }
+#protect .pr-heading { margin: 0 0 16px; }
+#protect .pr-heading h2 { font-size:24px; }
+#protect h3 { font-size:17px; letter-spacing:-.025em; }
+.pr-layout { display:grid; grid-template-columns:minmax(0,1.36fr) minmax(350px,1fr); gap:18px; align-items:start; }
+.pr-layout aside,.pr-layout article { min-width:0; }
+.pr-layout aside { display:grid; gap:14px; }
+#protect p { font-size:14px; line-height:1.5; }
+#protect .meta, #pr-history { font-size:13px; line-height:1.5; }
+#pr-explain,#pr-skipped,#pr-folder,#pr-scope { margin:10px 0; }
+#protect .pr-subhead { margin:18px 0 4px; }
+#pr-outage { border:1px solid var(--line); padding:12px; border-radius:12px; margin-top:18px; min-width:0; }
+#pr-outage legend { font-size:13px; font-weight:550; padding:0 4px; }
+#pr-locations { max-height:170px; overflow:auto; }
+#protect #pr-locations label { display:flex; align-items:center; gap:9px; padding:5px 2px; font-weight:450; cursor:pointer; }
+#protect input[type=checkbox] { flex:none; }
+#protect .pr-row { display:grid; align-items:center; grid-template-columns:21px 33px 1fr auto; gap:12px; margin:0; padding:14px 4px; font-size:14px; font-weight:450; border-bottom:1px solid #e5e8de; }
+#protect label.pr-row { cursor:pointer; }
+#protect label.pr-row:hover { background:#f4f6ed; }
+#protect .pr-row b { font-weight:580; }
+.pr-row small,.pr-row.pr-muted,#pr-files small,#pr-jobs small { color:var(--muted); }
+.pr-row small { font-size:12px; display:block; margin-top:4px; }
+.pr-row.pr-muted .lib-folder { color:#cdd2c9; }
+#protect .pr-forecast { background:#193f32; color:#fcfcf3; border-color:#193f32; padding:22px 24px; }
+#protect .pr-forecast .eyebrow { color:#d3e6cd; font-size:11px; margin:0; }
+#protect .pr-forecast strong { display:block; font:400 clamp(28px,3vw,42px)/1.17 Georgia,serif; letter-spacing:-.045em; margin:10px 0 14px; }
+#pr-meter { display:block; border-radius:4px; }
+#pr-legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:13px; margin:10px 0 18px; }
+#pr-legend span::before { content:""; display:inline-block; width:8px; height:8px; background:#a9cbbd; border-radius:50%; margin-right:6px; }
+#pr-legend span:nth-child(2)::before { background:#ffcb82; }
+#pr-legend span:last-child::before { background:#779388; }
+#protect #pr-selection,#protect #pr-count { padding-top:12px; border-top:1px solid #ffffff38; margin:0; }
+#protect .pr-options { display:grid; gap:12px; }
+.pr-line { display:flex; gap:8px; align-items:flex-end; }
+.pr-line > label { flex:1; }
+.pr-line button { flex:none; }
+#pr-destination .pr-line { margin-top:5px; }
+#protect .pr-error { color:var(--danger); }
+#pr-caution,#pr-warning,#pr-notice { background:#fbedd7; padding:11px 14px; border-radius:10px; color:#754215; }
+#pr-notice { margin-bottom:14px; }
+#protect #pr-filter { width:min(175px,46%); }
+#pr-files { margin:10px 0; max-height:52vh; overflow:auto; }
+#pr-files > div,#pr-jobs button { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 0; font-size:14px; border-bottom:1px solid var(--line); }
+#pr-files small,#pr-jobs small { text-align:right; flex:none; max-width:50%; }
+#pr-jobs button { width:100%; text-align:left; background:none; color:inherit; border:0; border-bottom:1px solid var(--line); }
+#pr-jobs button:hover { text-decoration:underline; }
+#pr-proof { word-break:break-word; }
+#protect .pr-history { margin-top:18px; }
+#pr-history { margin-top:8px; color:var(--muted); }
+#pr-history button { grid-template-columns:1.5fr 1fr .7fr 20px; }
+#pr-confirm { overflow-wrap:anywhere; }
+#pr-confirm p { margin:12px 0; }
+@media(max-width:900px) {
+  .pr-layout { grid-template-columns: minmax(0,1fr); }
+  #lib-nav #lib-shortcut { display:none; }
+}
+@media(max-width:610px) {
+  #lib-nav { flex-wrap:wrap; gap:4px 13px; }
+  #lib-nav button { padding-block:8px; }
+  #protect .pr-row { grid-template-columns:20px 1fr auto; gap:10px; }
+  .pr-row .lib-folder { display:none; }
+  #protect .pr-heading h2 { font-size:19px; }
+  #protect .pr-forecast { padding:18px; }
+  #pr-history button { grid-template-columns:1fr auto; }
+  #pr-history button > :nth-child(2),#pr-history button > :last-child { display:none; }
+}

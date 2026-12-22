@@ -55,3 +55,12 @@ small.risk {color:var(--danger)}
   #meter {gap:2px}
   .file {flex-direction:column;align-items:start;gap:0}
 }
+#spare {border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+#spare-stats {color:var(--keep);font-weight:600;margin:8px 0 12px;font-size:.94rem}
+.plan-buttons {display:flex;gap:8px;flex-wrap:wrap}
+#lab .plan-buttons button {padding:9px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel);font-size:.88rem;font-weight:550}
+#lab .plan-buttons button:not(:disabled) {color:#171310;background:var(--gold-soft)}
+#spare .hint {margin-top:10px}
+#lab #reset,#lab #clear-plan {font-size:.88rem}
+#lab #switches button {padding:12px}
+@media(min-width:881px){ #lab .result {position:sticky;top:85px} }

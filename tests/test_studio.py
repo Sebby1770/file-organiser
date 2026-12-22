@@ -329,7 +329,7 @@ def test_public_simulation_matches_real_archive_observations(demo):
     paths = {
         (p["name"], name): copies
         for p in preview["projects"]
-        for name, copies in p["files"]
+        for name, copies, _ in p["files"]
     }
 
     def observed(**options):
@@ -340,6 +340,11 @@ def test_public_simulation_matches_real_archive_observations(demo):
         }
 
     current = observed()
+    assert {
+        (p["name"], name): size
+        for p in preview["projects"]
+        for name, _, size in p["files"]
+    } == current
     assert paths.keys() == current.keys()
     assert {path for path, sites in paths.items() if not sites} == observed(
         state="gaps"

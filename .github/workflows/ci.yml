@@ -62,6 +62,7 @@ jobs:
         run: node --test tests/storage_project.test.cjs tests/studio.test.cjs
       - name: Check desktop and site
         run: |
+          node --check file_organiser/static/protection.js
           node --check file_organiser/static/library.js
           node --check file_organiser/static/projects.js
           node --check file_organiser/static/recovery.js

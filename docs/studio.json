@@ -12,37 +12,43 @@
           "Audio/Surf.wav",
           [
             0
-          ]
+          ],
+          262144
         ],
         [
           "Credits.txt",
           [
             0
-          ]
+          ],
+          19
         ],
         [
           "Delivery/Trailer.mov",
           [
             2
-          ]
+          ],
+          655360
         ],
         [
           "Reels/Harbour.mov",
           [
             0
-          ]
+          ],
+          131072
         ],
         [
           "Reels/Swell.mov",
           [
             0
-          ]
+          ],
+          196608
         ],
         [
           "Storyboard.pdf",
           [
             0
-          ]
+          ],
+          393216
         ]
       ]
     },
@@ -51,37 +57,43 @@
       "files": [
         [
           "Cache/Thumbnails.tmp",
-          []
+          [],
+          327680
         ],
         [
           "Catalogue.pdf",
           [
             0
-          ]
+          ],
+          262144
         ],
         [
           "Credits.txt",
           [
             0
-          ]
+          ],
+          19
         ],
         [
           "Photos/Clay.jpg",
           [
             0
-          ]
+          ],
+          131072
         ],
         [
           "Photos/Glaze.jpg",
           [
             0
-          ]
+          ],
+          65536
         ],
         [
           "Photos/Porcelain.jpg",
           [
             0
-          ]
+          ],
+          196608
         ]
       ]
     },
@@ -93,42 +105,48 @@
           [
             1,
             2
-          ]
+          ],
+          19
         ],
         [
           "Guide.pdf",
           [
             1,
             2
-          ]
+          ],
+          262144
         ],
         [
           "Interviews.mov",
           [
             1,
             2
-          ]
+          ],
+          131072
         ],
         [
           "Music.wav",
           [
             1,
             2
-          ]
+          ],
+          327680
         ],
         [
           "Photos/Canopy.jpg",
           [
             1,
             2
-          ]
+          ],
+          196608
         ],
         [
           "Session.wav",
           [
             1,
             2
-          ]
+          ],
+          65536
         ]
       ]
     },
@@ -137,23 +155,28 @@
       "files": [
         [
           "Covers/Ink.jpg",
-          []
+          [],
+          65536
         ],
         [
           "Covers/Type.jpg",
-          []
+          [],
+          131072
         ],
         [
           "Credits.txt",
-          []
+          [],
+          19
         ],
         [
           "Invoice.pdf",
-          []
+          [],
+          262144
         ],
         [
           "Layout.pdf",
-          []
+          [],
+          196608
         ]
       ]
     },
@@ -164,25 +187,29 @@
           "Audio/Night.wav",
           [
             2
-          ]
+          ],
+          65536
         ],
         [
           "Audio/Outro.wav",
           [
             2
-          ]
+          ],
+          131072
         ],
         [
           "Credits.txt",
           [
             2
-          ]
+          ],
+          19
         ],
         [
           "Mix.wav",
           [
             2
-          ]
+          ],
+          196608
         ]
       ]
     },

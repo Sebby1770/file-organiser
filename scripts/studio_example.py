@@ -33,7 +33,9 @@ def example():
                         for v in current
                         for c in v["copies"]
                     )
-                    files.append([Path(item["path"]).as_posix(), locations])
+                    files.append(
+                        [Path(item["path"]).as_posix(), locations, item["current_size"]]
+                    )
             projects.append({"name": project["label"], "files": sorted(files)})
         return {"sites": sites, "projects": projects}
 

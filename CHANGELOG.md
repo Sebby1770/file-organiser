@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added Studio protection plans for missing archive matches, simultaneous folder and volume failures, and copies away from the source volume.
+- Preview storage costs, choose projects within a budget, inspect included and excluded paths, approve a plan and resume interrupted copies.
+- Compare the same inventories before and after verification. Export aggregate summaries without file paths or project identifiers.
+- Added `project protect` commands, an isolated sample vault, and a public demo that tests a spare copy against changing outage scenarios.
+
 - Added Studio with multi-project archive coverage, simulated folder and volume outages, file-level impact and private HTML reports.
 - Search saved inventories, earlier versions and identical archived contents across projects. Prepare a single-file restore from a selected copy.
 - Queue archive checks by age or selection. Pause, reconnect offline destinations and resume unfinished work after a restart.

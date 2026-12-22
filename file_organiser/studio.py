@@ -31,7 +31,7 @@ _VERIFIED = """j.kind IN ('archive','imported','rebuild') AND j.approved IS NOT 
 # Count differing checksums before applying that model to keep conflicts visible.
 _MATCHES = """
 WITH matches AS (
-  SELECT f.path,f.size,COUNT(o.job) AS copies,MIN(o.digest)<>MAX(o.digest) AS conflict,
+  SELECT f.path,f.size,MIN(o.digest) AS recorded,COUNT(o.job) AS copies,MIN(o.digest)<>MAX(o.digest) AS conflict,
          COUNT(DISTINCT CASE WHEN a.active THEN a.volume END) AS volumes,
          MAX(CASE WHEN a.active AND a.volume!=:source THEN 1 ELSE 0 END) AS off_source
   FROM files f LEFT JOIN operations o
@@ -105,6 +105,9 @@ class Studio:
     def _portfolio(db, without, days):
         """Collect archive observations once per consistent SQLite snapshot."""
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        if not isinstance(without, str):
+            raise ValueError("Choose one or more recorded locations.")
+        omitted = set(without.split(",")) if without else set()
         projects = _projects(db)
         locations = {}
         archives = []
@@ -182,13 +185,13 @@ class Studio:
                 and stamp.get("source") == json.loads(project["location"])
             ):
                 project["providers"].append(
-                    (job["id"], volume, int(without not in (loc, volume)))
+                    (
+                        job["id"],
+                        volume,
+                        int(loc not in omitted and volume not in omitted),
+                    )
                 )
-        if (
-            without
-            and without not in locations
-            and without not in {s["volume"] for s in locations.values()}
-        ):
+        if omitted.difference(locations, {s["volume"] for s in locations.values()}):
             raise ValueError("The simulated location changed. Refresh the studio.")
         db.execute(
             "CREATE TEMP TABLE eligible(id TEXT PRIMARY KEY,volume TEXT,active INTEGER)"

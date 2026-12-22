@@ -4,9 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Find an earlier edit across projects, see what a storage failure would put at risk and check your archives locally.**
+**Find earlier edits, see which files depend on one archive and make verified copies across projects. Everything runs locally.**
 
-[Try the interactive storage loss demo](https://sebby1770.github.io/file-organiser/studio.html) · [Use Studio](#studio-library) · [Run the desktop preview](#run-the-source-preview)
+[Try the interactive storage loss demo](https://sebby1770.github.io/file-organiser/studio.html) · [Plan protection](#protection-planner) · [Use Studio](#studio-library) · [Run the desktop preview](#run-the-source-preview)
 
 ![Studio showing six synthetic projects, storage locations and recorded coverage for 27 files](evidence/studio-library.png)
 
@@ -24,7 +24,7 @@ Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/f
 
 ## Studio library
 
-Open **Studio → Explore sample** to try six small projects in a separate temporary library. The app creates synthetic files and verifies real archives. Choose **Return to my library** to switch back. Sample mode allows inspection and verification. Restoring files requires a regular project or the separate demo below.
+Open **Studio → Explore sample** to try six small projects in a separate temporary library. The app creates synthetic files and verifies real archives. Choose **Return to my library** to switch back. Sample mode can also prepare and verify protection plans in a temporary folder. Restoring files requires a regular project or the separate demo below.
 
 1. Select **Archive bay** in the simulator. Ten files across two projects lose their last recorded match. **See files at risk** opens those paths directly. Reset the simulation and try losing the whole volume. All three folders share it.
 2. Choose **Find files** or press **⌘K** or **Ctrl+K** in Studio. Search for `Trailer.mov` to compare two archived cuts. Open `Credits.txt` and choose **Find identical contents** to locate archived copies by SHA-256 across projects.
@@ -35,6 +35,28 @@ Open **Studio → Explore sample** to try six small projects in a separate tempo
 **How to read the numbers.** The overview compares saved paths, sizes and metadata fingerprints with verified archives from the same project and source identity. A newer incomplete scan, subfolder refresh or changed project root excludes a project until its next full scan. Conflicting hashes count as a gap. The catalogue keeps older verified versions searchable, including imported archives and rebuilds. An earlier edit can appear in history while the latest file still has a coverage gap.
 
 Coverage is a historical observation. A disconnected destination retains its last successful observation and its failed connection appears in the check history. Rescan the source after changes and run archive checks before relying on the copies. Recorded filesystem IDs can change, and several volumes can share one physical device. The simulator only changes the calculation.
+
+### Protection planner
+
+Try **Studio → Explore sample → Overview → Archive bay → Protect these files**. The sample starts with 21 matches among 27 scanned files. Losing Archive bay would leave 11. A plan for ten files across two projects brings the simulated result back to 21. The six original gaps remain visible.
+
+![Protection planner for the sample archive outage showing 11 existing matches and 10 proposed copies](evidence/protection-planner.png)
+
+Choose **Studio → Protect** with your own projects after a full scan. You can include several projects in one plan.
+
+| Goal | Files selected |
+| --- | --- |
+| Fill archive gaps | Current files without a matching archive, including changed edits |
+| Protect against an outage | Files that would lose their last match if the chosen folders or volumes disappeared together |
+| Keep a copy on another volume | Files without a matching archive away from their source volume, including files with no archive |
+
+1. Choose an existing destination outside all registered projects and application data. Keep the original projects connected. The planner reads the selected source files. If a source has already been lost, use [recovery](#rebuild-a-saved-version) instead.
+2. Set an optional limit in MiB. **Fit smallest first** selects whole project scopes, starting with the fewest bytes. You can adjust the selection. Filesystem overhead can require additional space.
+3. Choose **Prepare plan** to hash the selected files. Check the file list, exclusions, source paths, destination and digest. Conflicting archive checksums require separate review. Preparing a plan writes local records and leaves the destination untouched.
+4. Choose **Review and copy** and confirm. The app checks the plan, space and source metadata before starting. Each project gets its own folder. The app retains the original files and independently verifies the copies.
+5. Open **Recent plans** to resume or export an aggregate HTML summary. Completed archives are retained if a later project fails. Resume skips completed projects and requires approval again. Unapproved jobs expire after seven days. A changed inventory requires a fresh plan.
+
+Results compare recorded matches for the chosen goal using the same source scans. A new scan or unavailable scenario can prevent comparison. A folder on the source volume can protect against a folder loss while remaining vulnerable to a volume failure. The sample vault shares the source volume. Choose a separate physical device for independent storage.
 
 ### Studio from the command line
 
@@ -50,6 +72,19 @@ python -m file_organiser project versions PROJECT_ID Delivery/Trailer.mov
 python -m file_organiser project check-archives JOB_ID ANOTHER_JOB_ID
 python -m file_organiser project check-runs
 python -m file_organiser project resume-checks RUN_ID
+```
+
+The planner also works from the CLI. Replace the example path and uppercase identifiers with your own. The CLI budget is in bytes. Replace `--all` with one or more `--project PROJECT_ID` arguments to narrow the plan. Use the original plan ID and digest to resume.
+
+```bash
+python -m file_organiser project protect preview ./vault --goal gaps
+python -m file_organiser project protect preview ./vault --goal loss --without FOLDER_ID,OTHER_FOLDER_ID
+python -m file_organiser project protect plan ./vault --goal gaps --all --budget 1073741824
+python -m file_organiser project protect list
+python -m file_organiser project protect review PLAN_ID
+python -m file_organiser project protect review PLAN_ID --job JOB_ID --excluded
+python -m file_organiser project protect run PLAN_ID --approve --plan-digest DIGEST
+python -m file_organiser project protect review PLAN_ID --report > protection-summary.html
 ```
 
 To try the full restore flow with disposable data, run `python scripts/demo_studio.py ./sample-library --serve` in a source checkout. Use a new directory. The script writes a printable report and starts the desktop with a separate library. Select the first cut of the trailer and use the generated `Retrieval` folder as the destination. The sample files contain test bytes.
