@@ -333,3 +333,44 @@ HandoffService(ProjectStore(Path(sys.argv[1]))).run(sys.argv[2],sys.argv[3],True
     assert service.detail(plan["id"])["status"] == "paused"
     assert publish(service, plan)["status"] == "complete"
     assert check_handoff(plan["target"], plan["checksum"])["status"] == "verified"
+
+
+def test_each_checkpoint_visible_to_a_separate_reader(project):
+    service, *_ = project
+    plan = draft(project)
+    seen = []
+
+    def progress(count):
+        row = service.history()[0]
+        assert row["status"] == "running"
+        assert row["completed"] == count
+        seen.append(count)
+
+    assert publish(service, plan, progress=progress)["status"] == "complete"
+    assert seen == [1, 2]
+
+
+def test_resume_single_table_preview_without_overwriting_progress(project):
+    service, *_ = project
+    plan = draft(project)
+    progress = []
+    result = publish(
+        service, plan, progress=progress.append, cancelled=lambda: bool(progress)
+    )
+    assert result["status"] == "paused" and progress == [1]
+    # Simulate the initial preview's schema and a checkpoint after one file.
+    with service.store.connect() as db:
+        db.executescript("""
+            ALTER TABLE handoffs ADD COLUMN owner TEXT;
+            ALTER TABLE handoffs ADD COLUMN pending TEXT;
+            ALTER TABLE handoffs ADD COLUMN written INTEGER NOT NULL DEFAULT 0;
+            UPDATE handoffs SET owner=(SELECT owner FROM handoff_checkpoints),written=1;
+            DROP TABLE handoff_checkpoints;
+        """)
+    reopened = HandoffService(ProjectStore(service.store.directory))
+    assert reopened.history()[0]["completed"] == 1
+    assert publish(reopened, plan)["status"] == "complete"
+    assert (
+        HandoffService(ProjectStore(service.store.directory)).history()[0]["completed"]
+        == 2
+    )

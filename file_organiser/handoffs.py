@@ -351,13 +351,20 @@ class HandoffService:
 
     def history(self, project=""):
         return self.store.query(
-            """SELECT id,project,title,created,files,bytes,status,MIN(files,written) AS completed
-            FROM handoffs WHERE ?='' OR project=? ORDER BY created DESC,rowid DESC LIMIT 30""",
+            """SELECT id,project,title,created,files,bytes,status,MIN(files,COALESCE(c.written,0)) AS completed
+            FROM handoffs h LEFT JOIN handoff_checkpoints c ON c.handoff=h.id
+            WHERE ?='' OR project=? ORDER BY created DESC,h.rowid DESC LIMIT 30""",
             (project, project),
         )
 
     def _load(self, key):
-        rows = self.store.query("SELECT * FROM handoffs WHERE id=?", (key,))
+        rows = self.store.query(
+            """SELECT h.id,h.project,h.created,h.title,h.files,h.bytes,h.plan,h.plan_digest,h.status,h.error,
+                      c.owner,c.pending,COALESCE(c.written,0) AS written
+               FROM handoffs h LEFT JOIN handoff_checkpoints c ON c.handoff=h.id
+               WHERE h.id=?""",
+            (key,),
+        )
         if not rows:
             raise ValueError("Handoff not found.")
         db = rows[0]
@@ -414,7 +421,11 @@ class HandoffService:
                 "UPDATE handoffs SET status='running',error='' WHERE id=?", (key,)
             )
             try:
-                self._publish(db, plan, cancelled, progress)
+                # Reuse one connection for the small, mutable checkpoint. Commit
+                # every step independently with synchronous=FULL, even on error.
+                with self.store.connect() as checkpoint:
+                    checkpoint.isolation_level = None
+                    self._publish(db, plan, cancelled, progress, checkpoint)
             except BaseException as exc:
                 status = (
                     "paused"
@@ -433,7 +444,7 @@ class HandoffService:
                 )
         return self.detail(key)
 
-    def _publish(self, db, plan, cancelled, progress):
+    def _publish(self, db, plan, cancelled, progress, checkpoint):
         root, dest = self._roots(plan["project"], plan["scan"], plan["destination"])
         if (
             str(root) != plan["source"]
@@ -469,12 +480,13 @@ class HandoffService:
             target.mkdir(mode=0o700)
             sync_directory(dest)
             db["owner"] = _json(identity(target))
-            self.store.execute(
-                "UPDATE handoffs SET owner=? WHERE id=?", (db["owner"], key)
+            checkpoint.execute(
+                "INSERT INTO handoff_checkpoints(owner,handoff) VALUES(?,?)",
+                (db["owner"], key),
             )
         _owned(target, plan, db)
         if db["pending"]:
-            self._recover(db, plan, items, target, stage)
+            self._recover(db, plan, items, target, stage, checkpoint)
         _check_tree(target, items, db["written"], cancelled)
         if (
             sum(item[2] for item in items[db["written"] :])
@@ -495,8 +507,9 @@ class HandoffService:
             with stage.open("xb") as out:
                 info = os.fstat(out.fileno())
                 pending = [i, [info.st_dev, info.st_ino]]
-                self.store.execute(
-                    "UPDATE handoffs SET pending=? WHERE id=?", (_json(pending), key)
+                checkpoint.execute(
+                    "UPDATE handoff_checkpoints SET pending=? WHERE handoff=?",
+                    (_json(pending), key),
                 )
                 if i < len(entries):
                     entry = entries[i]
@@ -522,13 +535,13 @@ class HandoffService:
             os.link(stage, final)
             sync_directory(final.parent)
             db["pending"] = _json(pending)
-            self._recover(db, plan, items, target, stage, published=True)
+            self._recover(db, plan, items, target, stage, checkpoint, published=True)
             if i < len(entries):
                 progress(i + 1)
         _owned(target, plan, db)
         _check_tree(target, items, len(items), lambda: False, verify=False)
 
-    def _recover(self, db, plan, items, target, stage, published=False):
+    def _recover(self, db, plan, items, target, stage, checkpoint, published=False):
         """Resolve the crash window between exclusive link and SQLite commit."""
         _owned(target, plan, db)
         index, owner = json.loads(db["pending"])
@@ -547,8 +560,9 @@ class HandoffService:
             if identity(final) != owner:
                 raise ValueError(f"Published copy failed verification: {name}")
             db["written"] = index + 1
-            self.store.execute(
-                "UPDATE handoffs SET written=? WHERE id=?", (index + 1, plan["id"])
+            checkpoint.execute(
+                "UPDATE handoff_checkpoints SET written=? WHERE handoff=?",
+                (index + 1, plan["id"]),
             )
         elif published or db["written"] != index:
             raise ValueError("Missing published copy.")
@@ -558,7 +572,9 @@ class HandoffService:
                 raise ValueError("Staging file replaced.")
             stage.unlink()
             sync_directory(target)
-        self.store.execute("UPDATE handoffs SET pending=NULL WHERE id=?", (plan["id"],))
+        checkpoint.execute(
+            "UPDATE handoff_checkpoints SET pending=NULL WHERE handoff=?", (plan["id"],)
+        )
 
 
 def _owned(target, plan, db):

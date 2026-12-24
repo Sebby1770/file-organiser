@@ -108,8 +108,10 @@ class ProjectStore:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT NOT NULL,
                     title TEXT NOT NULL, files INTEGER NOT NULL, bytes INTEGER NOT NULL,
                     plan TEXT NOT NULL, plan_digest TEXT NOT NULL, status TEXT NOT NULL,
-                    owner TEXT, pending TEXT, written INTEGER NOT NULL DEFAULT 0,
                     error TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS handoff_checkpoints (
+                    handoff TEXT PRIMARY KEY, owner TEXT NOT NULL,
+                    pending TEXT, written INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS handoffs_project ON handoffs(project,created);
                 CREATE TABLE IF NOT EXISTS protection_plans (
                     id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
@@ -129,6 +131,13 @@ class ProjectStore:
                     scan TEXT PRIMARY KEY, root TEXT NOT NULL, location TEXT NOT NULL,
                     scope TEXT NOT NULL, groups_json TEXT NOT NULL);
             """)
+            # Preserve existing copy checkpoints from the single-table preview.
+            if any(
+                r["name"] == "written"
+                for r in db.execute("PRAGMA table_info(handoffs)")
+            ):
+                db.execute("""INSERT OR IGNORE INTO handoff_checkpoints(handoff,owner,pending,written)
+                              SELECT id,owner,pending,written FROM handoffs WHERE owner IS NOT NULL""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             for name, declaration in [
                 ("policy", "TEXT NOT NULL DEFAULT '{}'"),
