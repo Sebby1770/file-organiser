@@ -9,9 +9,136 @@ from .archives import ArchiveService
 from .checks import ArchiveChecks
 from .studio import Studio, studio_report
 from .protection import GOALS, Protection, protection_report
+from .handoff_check import check_handoff
+from .handoff_sources import choices, handoff_projects
+from .handoffs import HandoffService, MAX_FILES, MAX_MANIFEST_BYTES
 from .coverage import Coverage
 from .rebuild import plan_rebuild
 from .recovery_map import RecoveryMap, export_map
+
+
+def _handoff_commands(commands):
+    group = commands.add_parser(
+        "handoff", help="Select, deliver and independently verify a client package."
+    )
+    actions = group.add_subparsers(dest="handoff_command", required=True)
+    actions.add_parser("projects", help="List project IDs and current scan IDs.")
+    files = actions.add_parser(
+        "files", help="Browse a full scan for exact paths to deliver."
+    )
+    files.add_argument("project")
+    files.add_argument("scan")
+    files.add_argument("--search", default="", help="Match part of a project path.")
+    files.add_argument("--category", default="")
+    files.add_argument(
+        "--folder", default="", help="Top-level folder or . for root files."
+    )
+    files.add_argument(
+        "--offset",
+        type=int,
+        default=0,
+        help="Skip this many results. Pages contain up to 50.",
+    )
+    history = actions.add_parser("list", help="Show recent handoff plans.")
+    history.add_argument(
+        "--project", default="", help="Limit results to this project ID."
+    )
+    plan = actions.add_parser(
+        "plan", help="Hash selected files and preview delivery without copying."
+    )
+    plan.add_argument("project")
+    plan.add_argument("scan")
+    plan.add_argument("destination", type=Path)
+    selected = plan.add_mutually_exclusive_group(required=True)
+    selected.add_argument(
+        "--file",
+        action="append",
+        help="Exact project-relative path. Repeat to add files.",
+    )
+    selected.add_argument(
+        "--files-from",
+        type=Path,
+        help="UTF-8 list of exact project-relative paths, one per line.",
+    )
+    plan.add_argument("--title", required=True)
+    plan.add_argument("--sender", default="")
+    plan.add_argument("--message", default="")
+    plan.add_argument(
+        "--layout",
+        choices=("folders", "grouped", "flat"),
+        default="folders",
+        help="Keep folders (default), group by category, or flatten.",
+    )
+    review = actions.add_parser(
+        "review", help="Inspect the selected paths, target and approval digest."
+    )
+    review.add_argument("id")
+    run = actions.add_parser("run", help="Approve or resume the reviewed delivery.")
+    run.add_argument("id")
+    run.add_argument("--approve", action="store_true", required=True)
+    run.add_argument(
+        "--plan-digest", required=True, help="Exact plan_digest from review."
+    )
+    verify = actions.add_parser(
+        "verify", help="Check a received package without a project database."
+    )
+    verify.add_argument(
+        "folder", type=Path, help="Folder containing Delivery.json and Files."
+    )
+    verify.add_argument(
+        "--checksum",
+        required=True,
+        help="SHA-256 of Delivery.json shared separately by the sender.",
+    )
+
+
+def _selected_paths(path):
+    path = path.expanduser()
+    if not path.is_file() or path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValueError("Provide a readable UTF-8 file list up to 32 MiB.")
+    paths = []
+    with path.open(encoding="utf-8-sig") as lines:
+        for line in lines:
+            name = line.removesuffix("\n")
+            if name:
+                if len(paths) >= MAX_FILES:
+                    raise ValueError("Choose at most 5,000 files.")
+                paths.append(name)
+    return paths
+
+
+def _handoff(store, args):
+    action = args.handoff_command
+    if action == "projects":
+        return handoff_projects(store)
+    if action == "files":
+        return choices(
+            store,
+            args.project,
+            args.scan,
+            args.search,
+            args.category,
+            args.folder,
+            args.offset,
+        )
+    service = HandoffService(store)
+    if action == "list":
+        return service.history(args.project)
+    if action == "plan":
+        paths = args.file if args.file is not None else _selected_paths(args.files_from)
+        return service.prepare(
+            args.project,
+            args.scan,
+            args.destination,
+            paths,
+            args.title,
+            args.sender,
+            args.message,
+            args.layout,
+        )
+    if action == "review":
+        return service.detail(args.id)
+    return service.run(args.id, args.plan_digest, args.approve)
 
 
 def add_commands(parser):
@@ -28,6 +155,7 @@ def add_commands(parser):
     register.add_argument("folder", type=Path)
     register.add_argument("--label", default="")
     commands.add_parser("list")
+    _handoff_commands(commands)
     protect = commands.add_parser(
         "protect", help="Plan and verify targeted archives across projects."
     )
@@ -282,9 +410,14 @@ def add_commands(parser):
 
 
 def run_command(args):
+    command = args.project_command
+    if command == "handoff" and args.handoff_command == "verify":
+        result = check_handoff(args.folder, args.checksum)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0 if result["status"] == "verified" else 1
+
     store = ProjectStore(args.data_dir)
     archive = ArchiveService(store)
-    command = args.project_command
     if command == "add":
         result = store.register(args.folder, args.label)
     elif command == "import-archive":
@@ -322,6 +455,8 @@ def run_command(args):
             exclude=args.exclude,
             since=args.since,
         )
+    elif command == "handoff":
+        result = _handoff(store, args)
     elif command == "protect":
         planner = Protection(store)
         action = args.protection_command
@@ -423,6 +558,7 @@ def run_command(args):
     if (
         command in ("check-archives", "resume-checks")
         or (command == "protect" and args.protection_command == "run")
+        or (command == "handoff" and args.handoff_command == "run")
     ) and result["status"] != "complete":
         return 1
     return 0

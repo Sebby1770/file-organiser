@@ -578,6 +578,10 @@ class ArchiveService:
                             original_policy.get("partial_recovery")
                         ),
                         "gaps_only": bool(original_policy.get("gaps_only")),
+                        "targeted": bool(
+                            original_policy.get("protection")
+                            or original_policy.get("targeted")
+                        ),
                         "changes_only": bool(
                             original_policy.get("since")
                             or original_policy.get("changes_only")
@@ -1056,6 +1060,13 @@ class ArchiveService:
                         len(policy.get("skipped", [])),
                     ),
                 ]
+            )
+        elif policy.get("protection") or policy.get("targeted"):
+            values.append(
+                (
+                    "Scope",
+                    "Targeted protection selection. Other project files may be excluded.",
+                )
             )
         elif policy.get("gaps_only"):
             values.append(

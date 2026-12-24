@@ -4,6 +4,12 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 [Project overview](project-overview.png) · [Compare milestones](milestone-changes.png) · [Watch the earlier 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
 
+## Client delivery
+
+[Compose a handoff](handoff-compose.png) · [Offline receipt](handoff-receipt.png) · [Try the press kit](https://sebby1770.github.io/file-organiser/handoff.html)
+
+The sender screenshot shows three synthetic selections. The recipient screenshot uses a separate public press kit with real project assets. Run `python scripts/build_handoff_demo.py --check` to validate the published example against its original assets, the receipt renderer and the independent checker.
+
 ## Explore six projects
 
 [Studio library screenshot](studio-library.png) · [Interactive outage demo](https://sebby1770.github.io/file-organiser/studio.html)

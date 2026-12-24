@@ -77,6 +77,8 @@ def test_plan_only_missing_files_review_approve_verify_and_reopen(library):
     assert not studio.search(state="gaps")["rows"]
     assert snapshot(originals) == before
     for job in result["jobs"]:
+        fields = dict(planner.service.report_fields(job["id"]))
+        assert fields["Scope"].startswith("Targeted protection selection")
         for op in planner.service.operations(job["id"]):
             assert (Path(job["target"]) / op["path"]).read_bytes() == (
                 Path(job["source"]) / op["path"]

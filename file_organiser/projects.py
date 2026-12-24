@@ -104,6 +104,13 @@ class ProjectStore:
                 CREATE TABLE IF NOT EXISTS exclusions (
                     job TEXT NOT NULL, path TEXT NOT NULL, reason TEXT NOT NULL,
                     PRIMARY KEY(job,path));
+                CREATE TABLE IF NOT EXISTS handoffs (
+                    id TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT NOT NULL,
+                    title TEXT NOT NULL, files INTEGER NOT NULL, bytes INTEGER NOT NULL,
+                    plan TEXT NOT NULL, plan_digest TEXT NOT NULL, status TEXT NOT NULL,
+                    owner TEXT, pending TEXT, written INTEGER NOT NULL DEFAULT 0,
+                    error TEXT NOT NULL DEFAULT '');
+                CREATE INDEX IF NOT EXISTS handoffs_project ON handoffs(project,created);
                 CREATE TABLE IF NOT EXISTS protection_plans (
                     id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
                     digest TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL,
