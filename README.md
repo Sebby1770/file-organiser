@@ -4,7 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Find earlier edits, see which files depend on one archive and make verified copies across projects. Everything runs locally.**
+**Find earlier edits, protect your projects and deliver verified files to clients. Everything runs locally.**
+
+[Try a client handoff](https://sebby1770.github.io/file-organiser/handoff.html) · [Download the sample press kit](https://sebby1770.github.io/file-organiser/File-Organiser-Press-Kit.zip) · [Delivery guide](HANDOFFS.md)
 
 [Try the interactive storage loss demo](https://sebby1770.github.io/file-organiser/studio.html) · [Plan protection](#protection-planner) · [Use Studio](#studio-library) · [Run the desktop preview](#run-the-source-preview)
 
@@ -21,6 +23,18 @@ File Organiser is a local desktop utility that scans a folder you choose and exp
 The desktop app does not upload filenames or files. Review and Keep cannot move through its Trash endpoints. Delete rows move only after selection and confirmation, using the operating-system Trash; if Trash fails, nothing is permanently deleted as a fallback.
 
 Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/file-organiser/)
+
+## Client handoffs
+
+Send the final cut and credits while keeping the rest of a project private. In the [desktop source preview](#run-the-source-preview), open **Handoffs → Explore sample**. Select a few files, add a note and choose **Prepare for review**. Review every outgoing path before approving the copy. Sample packages are temporary.
+
+![A client handoff with three selected files from a sample project](evidence/handoff-compose.png)
+
+A finished package holds the selected files, a portable HTML receipt and a JSON manifest. Send the whole folder through your own channel and send the manifest checksum separately. The app leaves your originals in place. It does not encrypt the delivery or strip metadata.
+
+- **Try it as a recipient.** [Open the press kit receipt](https://sebby1770.github.io/file-organiser/handoff.html), download the ZIP and extract it. Choose its **Files** folder to check browser-visible files locally. Edit a copy of the introduction and check again to see the difference.
+- **Check an unfamiliar package first.** Use **Handoffs → Verify a package** with a trusted checksum from the sender. The desktop and CLI check the manifest, receipt and file bytes without executing package code. This cannot prove the sender’s identity or the safety of the contents.
+- **Automate a delivery.** The [handoff guide](HANDOFFS.md) covers exact path lists, approval, resuming a copy and checking a package without a project database. Use a destination that supports hard links. A handoff does not count toward archive coverage.
 
 ## Studio library
 

@@ -266,6 +266,8 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                             self._download(studio_report(view).encode(), "text/html; charset=utf-8", "studio-report.html")
                         else:
                             self._json({"ok": True,**view})
+                    elif path == "/api/projects/handoffs":
+                        self._json({"ok":True,**projects.handoff_data(qs)})
                     elif path == "/api/projects/catalog":
                         matches = studio.search(qs.get("search",""),qs.get("project",""),
                                 qs.get("state",""),qs.get("offset",0),qs.get("digest",""),qs.get("without",""))
@@ -455,7 +457,18 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
             route = parsed.path
             if route == "/api/projects":
                 try:
-                    self._json({"ok": True, **projects.post(body)})
+                    if body.get("action") == "handoff-reveal":
+                        key = body.get("run")
+                        if not isinstance(key,str) or not key:
+                            raise ValueError("Choose a completed delivery.")
+                        plan = projects.handoff_data({"id":key, "sample":"1" if body.get("sample") is True else "0"})
+                        target = Path(plan["target"])
+                        if plan["status"] != "complete" or not target.is_dir() or target.resolve() != target:
+                            raise ValueError("The completed delivery is unavailable.")
+                        _reveal(target)
+                        self._json({"ok":True})
+                    else:
+                        self._json({"ok": True, **projects.post(body)})
                 except (OSError, ValueError, TypeError) as error:
                     self._json({"ok": False, "error": str(error)}, 400)
                 return

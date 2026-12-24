@@ -4,6 +4,12 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 [Project overview](project-overview.png) · [Compare milestones](milestone-changes.png) · [Watch the earlier 28-second desktop walkthrough](closeout.mp4) · [English captions](closeout.srt) · [Sample handoff](sample-handoff.html) · [Pilot guide](PILOT.md)
 
+## Client delivery
+
+[Compose a handoff](handoff-compose.png) · [Offline receipt](handoff-receipt.png) · [Try the press kit](https://sebby1770.github.io/file-organiser/handoff.html)
+
+The sender screenshot shows three synthetic selections. The recipient screenshot uses a separate public press kit with real project assets. Run `python scripts/build_handoff_demo.py --check` to validate the published example against its original assets, the receipt renderer and the independent checker.
+
 ## Explore six projects
 
 [Studio library screenshot](studio-library.png) · [Interactive outage demo](https://sebby1770.github.io/file-organiser/studio.html)
@@ -102,3 +108,7 @@ These are process-exit and injected-failure tests. They do not establish power-l
 | P13 and expansion | Versioned policy snapshots, local approval events and opt-in exports exist. Multi-user identities, access revocation, shared services, hosted AI and cloud adapters remain outside this build. Their demand and consent gates are in the [product plan](../PRODUCT_PLAN.md). |
 
 The current archive workflow retains sources and never claims reclaimed space. Verification covers the listed regular file contents at the recorded time. It excludes file permissions, ACLs, resource forks, extended attributes, timestamps, empty directories and unlisted extra files. ExFAT and destinations lacking hard-link support cannot publish copies through this adapter. Remote storage, placeholders, live application databases and archival compliance need separate validation.
+
+## Measure a batch of small files
+
+Run `python scripts/benchmark_handoffs.py --files 5000` to create an isolated, temporary project and measure each stage through rechecking and reusing a selection. The script fails if any file is missing from the final check or repeated selection. The small text files emphasise the cost of recording progress. Results depend on the machine and filesystem and do not predict transfer speeds for large media files.

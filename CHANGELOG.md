@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added client handoffs in the desktop app and CLI. Select deliverables from a full scan, review paths and approve a resumable copy to a separate folder.
+- Added an offline browser receipt, independent package checks using a separately shared manifest checksum, and a downloadable press kit.
+- Marked targeted protection selections on archive receipts, including when reopened from a manifest.
+
 - Added Studio protection plans for missing archive matches, simultaneous folder and volume failures, and copies away from the source volume.
 - Preview storage costs, choose projects within a budget, inspect included and excluded paths, approve a plan and resume interrupted copies.
 - Compare the same inventories before and after verification. Export aggregate summaries without file paths or project identifiers.

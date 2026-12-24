@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -12,6 +13,80 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+def smoke_handoff(request, action):
+    """Use the isolated sample library for both sender and recipient checks."""
+    route = "/api/projects/handoffs?sample=1"
+    library = json.loads(request(route))
+    project = next(p for p in library["projects"] if p["label"] == "Atlantic light")
+    inventory = json.loads(
+        request(
+            f"{route}&project={project['id']}&scan={project['scan']}&folder=Delivery"
+        )
+    )
+    selected = [row["path"] for row in inventory["rows"] if not row["blocked"]]
+    if selected != ["Delivery/Trailer.mov"] or library["history"]:
+        raise RuntimeError("Unexpected sample handoff inventory")
+    plan = action(
+        action="handoff-plan",
+        sample=True,
+        project=project["id"],
+        scan=project["scan"],
+        paths=selected,
+        title="Festival preview",
+        layout="flat",
+    )
+    review = json.loads(request(route + "&id=" + plan["id"]))
+    target = Path(review["target"])
+    if target.exists() or review["files"] != 1 or "entries" in plan:
+        raise RuntimeError(
+            "Handoff plan was not private or wrote files before approval"
+        )
+    result = action(
+        action="handoff-run",
+        sample=True,
+        run=plan["id"],
+        approve=True,
+        plan_digest=review["plan_digest"],
+    )
+    if (
+        result["status"] != "complete"
+        or (target / "Files" / "Trailer.mov").read_bytes() != b"second cut" * 65536
+    ):
+        raise RuntimeError("Sample handoff payload differs")
+    receipt = (target / "Start here.html").read_bytes()
+    manifest = (target / "Delivery.json").read_bytes()
+    if (
+        hashlib.sha256(manifest).hexdigest() != review["checksum"]
+        or json.loads(manifest)["receipt"]
+        != {"size": len(receipt), "sha256": hashlib.sha256(receipt).hexdigest()}
+        or not all(
+            text in receipt
+            for text in (b"Festival preview", b"Trailer.mov", b"crypto.subtle.digest")
+        )
+        or any(
+            text in receipt + manifest
+            for text in (
+                b"Atlantic light",
+                b"Credits.txt",
+                b"Delivery/Trailer.mov",
+                project["id"].encode(),
+                review["plan_digest"].encode(),
+            )
+        )
+    ):
+        raise RuntimeError(
+            "Handoff receipt incomplete or contains private project information"
+        )
+    checked = action(action="handoff-check", sample=True, run=plan["id"])
+    if (
+        checked["status"] != "verified"
+        or checked["matched"] != 1
+        or json.loads(request(route))["history"][0]["status"] != "complete"
+        or json.loads(request("/api/projects/handoffs"))["history"]
+    ):
+        raise RuntimeError("Sample handoff verification or isolation failed")
 
 
 def smoke(binary, root):
@@ -78,6 +153,9 @@ def smoke(binary, root):
             or b".lib-chart" not in request("/library.css")
             or b"createProtectionPlanner" not in request("/protection.js")
             or b".pr-forecast" not in request("/protection.css")
+            or b"handoff-area" not in page
+            or b"createHandoffWorkspace" not in request("/handoff.js")
+            or not request("/handoff.css").strip()
         ):
             raise RuntimeError("Missing packaged assets")
         headers["X-File-Organiser-Token"] = token.group(1).decode("ascii")
@@ -277,8 +355,9 @@ def smoke(binary, root):
         report = request("/api/projects/protection-report?sample=1&run=" + plan["id"])
         if b"Protection report" not in report or b"Letterpress" in report:
             raise RuntimeError("Protection report unavailable or not private")
+        smoke_handoff(request, action)
         print(
-            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery, Studio and protection plans passed."
+            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery, Studio, protection plans and client handoffs passed."
         )
     finally:
         if sys.platform == "win32":

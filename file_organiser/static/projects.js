@@ -86,7 +86,24 @@
       await refresh();
     },
   });
-  function mode(projects) {
+  const handoffs = createHandoffWorkspace({
+    el,
+    call,
+    refresh,
+    pickFolder,
+    plural,
+    formatDate,
+    openProject(id) {
+      choose(id);
+      mode(true);
+      refresh();
+    },
+  });
+  function mode(projects, source) {
+    const delivery = projects === "handoff";
+    el("handoff-area").hidden = !delivery;
+    el("handoff-mode").setAttribute("aria-pressed", String(delivery));
+    handoffs.show(delivery, source);
     const studio = projects === "studio";
     el("studio-area").hidden = !studio;
     el("storage-area").hidden = !!projects;
@@ -95,10 +112,15 @@
     el("project-mode").setAttribute("aria-pressed", String(projects === true));
     el("studio-mode").setAttribute("aria-pressed", String(studio));
     try {
-      sessionStorage.setItem("workspaceMode", studio ? "studio" : projects ? "projects" : "storage");
+      sessionStorage.setItem(
+        "workspaceMode",
+        delivery ? "handoff" : studio ? "studio" : projects ? "projects" : "storage",
+      );
     } catch {}
     library.show(studio);
   }
+  el("handoff-mode").onclick = () => mode("handoff");
+  el("project-deliver").onclick = () => mode("handoff", project);
   el("studio-mode").onclick = () => mode("studio");
   el("project-mode").onclick = () => {
     mode(true);
@@ -219,12 +241,13 @@
     if (token !== revision) return;
     if (firstLoad) {
       firstLoad = false;
+      let saved, workspace;
+      try {
+        saved = sessionStorage.getItem("activeProject");
+        workspace = sessionStorage.getItem("workspaceMode");
+      } catch {}
+      if (workspace === "handoff" && !data.projects.length && !location.hash) mode("handoff");
       if (!project && data.projects.length) {
-        let saved, workspace;
-        try {
-          saved = sessionStorage.getItem("activeProject");
-          workspace = sessionStorage.getItem("workspaceMode");
-        } catch {}
         choose((data.projects.find((row) => row.id === saved) || data.projects[0]).id);
         if (
           !document.querySelector("dialog[open]") &&
@@ -234,9 +257,11 @@
           !location.hash
         )
           mode(
-            workspace === "studio" || (!workspace && data.projects.length > 1 && !saved)
-              ? "studio"
-              : workspace !== "storage",
+            workspace === "handoff"
+              ? "handoff"
+              : workspace === "studio" || (!workspace && data.projects.length > 1 && !saved)
+                ? "studio"
+                : workspace !== "storage",
           );
         return refresh();
       }
@@ -248,6 +273,8 @@
     busy = data.task.status === "running";
     portable.update(data.task);
     library.update(data.task);
+    handoffs.update(data.task);
+    el("project-deliver").disabled = !project || busy;
     el("project-pause").hidden = !busy;
     el("project-scan").disabled = !project || busy;
     el("first-scan-button").disabled = busy;
@@ -1088,6 +1115,7 @@
     if (response.ok) input.value = response.path;
     else if (response.error) {
       const modal = input.closest("dialog");
+      if (input.closest("#handoff-area")) throw Error(response.error);
       if (modal) modal.querySelector("[role=alert]").textContent = response.error;
       else message(response.error, true);
     }

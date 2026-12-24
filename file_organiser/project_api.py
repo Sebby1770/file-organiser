@@ -11,6 +11,9 @@ from .archives import ArchiveService
 from .checks import ArchiveChecks
 from .protection import Protection
 from .studio import Studio
+from .handoffs import HandoffService
+from .handoff_check import check_handoff
+from .handoff_sources import handoff_projects, choices, review_reason, repeat_choices
 
 
 class ProjectController:
@@ -25,6 +28,7 @@ class ProjectController:
         self.stop = threading.Event()
         self.task = {"status": "idle"}
         try:
+            HandoffService(self.store).reconcile()
             self.checks.reconcile()
             Protection(self.store).reconcile()
             with self.store.exclusive():
@@ -109,6 +113,8 @@ class ProjectController:
                 )
                 self._sample_target = store.directory.parent / "Protection vault"
                 self._sample_target.mkdir()
+                self._delivery_target = store.directory.parent / "Sample deliveries"
+                self._delivery_target.mkdir()
                 self.sample = Studio(store)
         return {"sample": True}
 
@@ -121,6 +127,92 @@ class ProjectController:
             ):
                 raise ValueError("Run a fresh recovery check to export the report.")
             return check_report(self.task["result"]["report"])
+
+    def handoff_data(self, query):
+        store = self.studio_view(query.get("sample") == "1").store
+        service = HandoffService(store)
+        if query.get("repeat"):
+            return repeat_choices(store, query["repeat"])
+        if query.get("id"):
+            detail = service.detail(query["id"])
+            detail["previous"] = [
+                row
+                for row in service.history(detail["project"])
+                if row["status"] == "complete" and row["created"] < detail["created"]
+            ]
+            for entry in detail["entries"]:
+                entry["warning"] = review_reason(entry["source"])
+            return detail
+        if query.get("project"):
+            return choices(
+                store,
+                query["project"],
+                query.get("scan"),
+                query.get("search", ""),
+                query.get("category", ""),
+                query.get("folder", ""),
+                query.get("offset", 0),
+                query.get("bulk") == "1",
+            )
+        return {"projects": handoff_projects(store), "history": service.history()}
+
+    def _handoff_action(self, body):
+        sample = body.get("sample", False)
+        if type(sample) is not bool:
+            raise ValueError("Choose a library.")
+        store = self.studio_view(sample).store
+        service = HandoffService(store)
+        action = body["action"]
+        destination = body.get("destination", "")
+        key = body.get("run", "")
+        if sample:
+            if (
+                destination
+                or body.get("path")
+                or self._delivery_target.resolve() != self._delivery_target
+            ):
+                raise ValueError("Sample deliveries stay in temporary storage.")
+            destination = str(self._delivery_target)
+
+        def work():
+            options = {"cancelled": self.stop.is_set, "progress": self.progress}
+            if action == "handoff-check":
+                if key:
+                    plan = service.detail(key)
+                    if plan["status"] != "complete":
+                        raise ValueError("Finish the delivery before checking it.")
+                    folder, checksum = plan["target"], plan["checksum"]
+                else:
+                    if sample or not body.get("path", "").strip():
+                        raise ValueError("Choose a delivery folder.")
+                    folder, checksum = body["path"], body.get("checksum", "")
+                return check_handoff(folder, checksum, **options)
+            if action == "handoff-plan":
+                result = service.prepare(
+                    body.get("project"),
+                    body.get("scan"),
+                    destination,
+                    body.get("paths"),
+                    body.get("title", ""),
+                    body.get("sender", ""),
+                    body.get("message", ""),
+                    body.get("layout", "folders"),
+                    **options,
+                )
+            else:
+                result = service.run(
+                    key,
+                    body.get("plan_digest"),
+                    approve=body.get("approve") is True,
+                    **options,
+                )
+            # Polling other views must never resend thousands of private paths.
+            return {
+                k: result[k]
+                for k in ("kind", "id", "status", "files", "bytes", "completed")
+            }
+
+        return self.start(work)
 
     def post(self, body):
         for key in (
@@ -140,12 +232,18 @@ class ProjectController:
             "run",
             "goal",
             "without",
+            "title",
+            "sender",
+            "message",
+            "layout",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
         action = body.get("action")
         project_id = body.get("project")
         job_id = body.get("job")
+        if action in ("handoff-plan", "handoff-run", "handoff-check"):
+            return self._handoff_action(body)
         if action == "studio-sample":
             return self.create_sample()
         if action in ("protection-preview", "protection-plan", "protection-run"):
@@ -258,7 +356,10 @@ class ProjectController:
             )
             return {"message": "Milestone saved locally."}
         if action == "pause":
-            self.stop.set()
+            with self.lock:
+                if "task" in body and self.task.get("id") != body["task"]:
+                    raise ValueError("This operation is no longer active.")
+                self.stop.set()
             return {
                 "message": "Pause requested. The current file operation will stop at a checkpoint."
             }
