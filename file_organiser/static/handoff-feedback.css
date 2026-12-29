@@ -1,0 +1,72 @@
+/* Client decisions remain local until the reviewer downloads a reply. */
+#feedback nav, .reply-filters, .file-top, .decision-buttons {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px;
+}
+#feedback nav { gap:24px; border-bottom:1px solid var(--line); margin-bottom:22px }
+#feedback nav button {
+  background:none; border:0; padding:9px 0 12px; border-radius:0;
+  color:var(--muted); border-bottom:3px solid transparent; font-size:15px;
+}
+#feedback nav button[aria-pressed=true] { color:var(--pine); border-color:var(--green) }
+#reply-grid { display:grid; grid-template-columns:minmax(0,1.9fr) minmax(320px,1fr); align-items:start; gap:22px }
+#reply-form, .review-list {
+  min-width:0; border:1px solid var(--line); background:var(--panel);
+  border-radius:18px; padding:clamp(18px,2.3vw,28px);
+}
+#reply-form { display:grid; gap:14px; background:#eef2e6; position:sticky; top:16px }
+#reply-form h2 { margin-top:-7px }
+#reply-form label { display:grid; gap:6px; min-width:0; font-size:13px; font-weight:620 }
+#reply-form input, #feedback textarea {
+  font-family:inherit; font-weight:400; font-size:14px;
+  line-height:1.5; color:inherit; background:var(--panel);
+  padding:10px 12px; border:1px solid #bdcbb7; border-radius:8px; min-width:0; width:100%;
+}
+#feedback textarea { resize:vertical; min-height:72px; display:block }
+#reply-form .reply-save { color:white; background:var(--pine); padding:12px; border:none }
+#reply-form .reply-save:hover { background:var(--green) }
+.review-help, #reply-counts, #reply-status, #reply-totals, .file-top small, #review-range {
+  color:var(--muted); font-size:13px; font-weight:450;
+}
+#reply-totals { padding:4px 10px; background:#edf2e8; border-radius:6px; color:var(--green); font-weight:600 }
+#reply-status { font-weight:620; color:var(--pine) }
+#reply-status:empty { display:none }
+.review-list .review-help { margin:9px 0 }
+.reply-filters { margin:16px 0 }
+.reply-filters input { flex:2 1 200px }
+.reply-filters select { flex:1 1 150px }
+#review-rows article { border-top:1px solid var(--line); padding:15px 2px }
+#review-rows article:last-child { padding-bottom:0 }
+.file-top { min-height:29px; font-size:15px }
+.file-top strong { flex:1; min-width:100px; font-weight:580 }
+.file-top small { white-space:nowrap }
+.decision-buttons { margin-top:10px; gap:7px }
+#review-rows button { padding:7px 11px; font-size:13px; line-height:1.4 }
+#review-rows .note-button, #review-rows .open-preview { border-color:transparent; text-decoration:underline; text-underline-offset:3px }
+#review-rows .open-preview { background:#eaf0e6; text-decoration:none }
+.decision-buttons button[aria-pressed=true] { background:#245840; color:white; border-color:transparent }
+.decision-buttons button:nth-child(2)[aria-pressed=true] { background:#fff0da; border-color:#c39054; color:#764119 }
+.decision-buttons + textarea { margin-top:10px }
+#review-pager { margin-top:20px }
+#reply-viewer { width:min(940px,94%); max-height:92vh; border:0; color:inherit; border-radius:18px; padding:20px; background:var(--panel) }
+#reply-viewer::backdrop { background:#12271ee0 }
+#media-name { font-size:18px; max-width:80% }
+#media-body { margin-top:15px; text-align:center; background:#e8eadf; border-radius:10px; padding:10px }
+#media-nav { margin-top:14px; gap:8px }
+#media-nav small { color:var(--muted); font-size:13px }
+#media-nav button { font-size:13px; padding:8px 10px }
+#media-body :is(img,video,audio) { max-width:100%; max-height:50vh; border-radius:8px; vertical-align:middle }
+#media-body audio { width:100% }
+@media(max-width:810px) {
+  #reply-grid {grid-template-columns:1fr}
+  #reply-form {position:static}
+}
+@media(max-width:490px) {
+  #feedback nav {gap:17px}
+  #feedback nav button {font-size:14px}
+  #review-rows button {padding:7px 9px}
+  #media-nav small { order:-1; width:100% }
+  #review-rows .note-button {padding-inline:3px}
+  #reply-viewer {padding:14px}
+  #media-name {max-width:100%}
+}
+@media print { #feedback {display:none!important} }

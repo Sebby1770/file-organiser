@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+from pathlib import Path
 import threading
 import uuid
 from .projects import ProjectStore
@@ -11,6 +13,16 @@ from .archives import ArchiveService
 from .checks import ArchiveChecks
 from .protection import Protection
 from .studio import Studio
+from .handoff_zip import export_zip
+from .handoff_zip_check import check_zip
+from .handoff_reviews import (
+    MAX_REVIEW_BYTES,
+    change_choices,
+    preview_review,
+    review_detail,
+    reviews,
+    save_review,
+)
 from .handoffs import HandoffService
 from .handoff_check import check_handoff
 from .handoff_sources import handoff_projects, choices, review_reason, repeat_choices
@@ -99,7 +111,6 @@ class ProjectController:
         return self.sample
 
     def create_sample(self):
-        from pathlib import Path
         import tempfile
         from .studio_sample import create_demo
 
@@ -132,9 +143,22 @@ class ProjectController:
         store = self.studio_view(query.get("sample") == "1").store
         service = HandoffService(store)
         if query.get("repeat"):
+            if query.get("response"):
+                return change_choices(store, query["repeat"], query["response"])
             return repeat_choices(store, query["repeat"])
+        if query.get("response"):
+            return {"review": review_detail(store, query.get("id"), query["response"])}
+        if query.get("inbox") == "1":
+            rows = store.query(
+                """SELECT r.handoff AS run, h.title, r.id, r.created, r.reviewer,
+                          r.approved, r.changes, r.pending
+                   FROM handoff_reviews r JOIN handoffs h ON h.id=r.handoff
+                   ORDER BY r.created DESC,r.rowid DESC LIMIT 60"""
+            )
+            return {"responses": rows}
         if query.get("id"):
             detail = service.detail(query["id"])
+            detail["responses"] = reviews(store, query["id"])
             detail["previous"] = [
                 row
                 for row in service.history(detail["project"])
@@ -174,18 +198,42 @@ class ProjectController:
                 raise ValueError("Sample deliveries stay in temporary storage.")
             destination = str(self._delivery_target)
 
+        if action in ("feedback-preview", "feedback-save"):
+            # Transport the exact file bytes so approval applies to this preview.
+            encoded = body.get("payload")
+            if not isinstance(encoded, str) or len(encoded) > 4 * (
+                (MAX_REVIEW_BYTES + 2) // 3
+            ):
+                raise ValueError("Choose a review JSON file up to 1 MiB.")
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+            except ValueError as exc:
+                raise ValueError("Could not read that review file.") from exc
+            if action == "feedback-preview":
+                return {"review": preview_review(store, raw, key)}
+            return {"review": save_review(store, raw, body.get("digest", ""), key)}
+
         def work():
             options = {"cancelled": self.stop.is_set, "progress": self.progress}
+            if action == "handoff-zip":
+                return export_zip(store, key, body.get("checksum", ""), **options)
             if action == "handoff-check":
                 if key:
                     plan = service.detail(key)
                     if plan["status"] != "complete":
                         raise ValueError("Finish the delivery before checking it.")
                     folder, checksum = plan["target"], plan["checksum"]
+                    if body.get("container") == "zip":
+                        return check_zip(folder + ".zip", checksum, **options)
                 else:
                     if sample or not body.get("path", "").strip():
                         raise ValueError("Choose a delivery folder.")
                     folder, checksum = body["path"], body.get("checksum", "")
+                    if (
+                        body.get("container") == "zip"
+                        or Path(folder).expanduser().is_file()
+                    ):
+                        return check_zip(folder, checksum, **options)
                 return check_handoff(folder, checksum, **options)
             if action == "handoff-plan":
                 result = service.prepare(
@@ -236,13 +284,22 @@ class ProjectController:
             "sender",
             "message",
             "layout",
+            "digest",
+            "container",
         ):
             if key in body and not isinstance(body[key], str):
                 raise ValueError(f"{key} must be text.")
         action = body.get("action")
         project_id = body.get("project")
         job_id = body.get("job")
-        if action in ("handoff-plan", "handoff-run", "handoff-check"):
+        if action in (
+            "handoff-plan",
+            "handoff-run",
+            "handoff-zip",
+            "handoff-check",
+            "feedback-preview",
+            "feedback-save",
+        ):
             return self._handoff_action(body)
         if action == "studio-sample":
             return self.create_sample()

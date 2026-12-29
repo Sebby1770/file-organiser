@@ -3,13 +3,24 @@
 from __future__ import annotations
 
 import json
+import stat
 from pathlib import Path
 from .projects import ProjectStore
 from .archives import ArchiveService
 from .checks import ArchiveChecks
 from .studio import Studio, studio_report
 from .protection import GOALS, Protection, protection_report
-from .handoff_check import check_handoff
+from . import handoff_check
+from .handoff_reviews import (
+    MAX_REVIEW_BYTES,
+    change_choices,
+    preview_review,
+    review_detail,
+    reviews,
+    save_review,
+)
+from .handoff_zip import export_zip
+from .handoff_zip_check import check_zip
 from .handoff_sources import choices, handoff_projects
 from .handoffs import HandoffService, MAX_FILES, MAX_MANIFEST_BYTES
 from .coverage import Coverage
@@ -19,7 +30,7 @@ from .recovery_map import RecoveryMap, export_map
 
 def _handoff_commands(commands):
     group = commands.add_parser(
-        "handoff", help="Select, deliver and independently verify a client package."
+        "handoff", help="Deliver files, verify a package and review client feedback."
     )
     actions = group.add_subparsers(dest="handoff_command", required=True)
     actions.add_parser("projects", help="List project IDs and current scan IDs.")
@@ -79,17 +90,67 @@ def _handoff_commands(commands):
     run.add_argument(
         "--plan-digest", required=True, help="Exact plan_digest from review."
     )
+    export = actions.add_parser(
+        "zip", help="Create or recheck a verified ZIP next to a completed handoff."
+    )
+    export.add_argument("id", help="Completed handoff ID.")
+    export.add_argument(
+        "--checksum",
+        required=True,
+        help="Delivery.json SHA-256 from the handoff review.",
+    )
     verify = actions.add_parser(
-        "verify", help="Check a received package without a project database."
+        "verify", help="Check a folder or ZIP in place without a project database."
     )
     verify.add_argument(
-        "folder", type=Path, help="Folder containing Delivery.json and Files."
+        "path",
+        type=Path,
+        help="Delivery folder or File Organiser ZIP. No files are extracted.",
     )
     verify.add_argument(
         "--checksum",
         required=True,
         help="SHA-256 of Delivery.json shared separately by the sender.",
     )
+    feedback = actions.add_parser(
+        "feedback", help="Preview client feedback, then save the exact reviewed JSON."
+    )
+    feedback.add_argument(
+        "file", type=Path, help="Review JSON returned by the client, up to 1 MiB."
+    )
+    feedback.add_argument(
+        "--run", default="", metavar="ID", help="Only match this completed handoff."
+    )
+    feedback.add_argument(
+        "--save",
+        metavar="DIGEST",
+        help="Save using the exact id from feedback preview.",
+    )
+    responses = actions.add_parser(
+        "responses", help="List saved responses or inspect one review for a handoff."
+    )
+    responses.add_argument("id", help="Completed handoff ID.")
+    responses.add_argument(
+        "--review", metavar="DIGEST", help="Show private details for this response id."
+    )
+    responses.add_argument(
+        "--changes",
+        action="store_true",
+        help="With --review, list requested changes from the latest full scan, including skipped files.",
+    )
+
+
+def _read_feedback(path):
+    path = path.expanduser()
+    info = path.lstat()
+    if not 0 < info.st_size <= MAX_REVIEW_BYTES:
+        raise ValueError("Choose a feedback JSON file up to 1 MiB.")
+    parent, name = (None, path) if handoff_check._USE_FDS else (path.parent, path.name)
+    with handoff_check._reader(parent, name, info) as reader:
+        raw = reader.read(MAX_REVIEW_BYTES + 1)
+    if len(raw) != info.st_size:
+        raise ValueError("Feedback changed while reading. Choose the file again.")
+    return raw
 
 
 def _selected_paths(path):
@@ -121,6 +182,21 @@ def _handoff(store, args):
             args.folder,
             args.offset,
         )
+    if action == "zip":
+        return export_zip(store, args.id, args.checksum)
+    if action == "feedback":
+        raw = _read_feedback(args.file)
+        if args.save is not None:
+            return save_review(store, raw, args.save, args.run)
+        return preview_review(store, raw, args.run)
+    if action == "responses":
+        if args.changes and args.review is None:
+            raise ValueError("Choose a response with --review before using --changes.")
+        if args.review is None:
+            return reviews(store, args.id)
+        if args.changes:
+            return change_choices(store, args.id, args.review)
+        return review_detail(store, args.id, args.review)
     service = HandoffService(store)
     if action == "list":
         return service.history(args.project)
@@ -412,7 +488,13 @@ def add_commands(parser):
 def run_command(args):
     command = args.project_command
     if command == "handoff" and args.handoff_command == "verify":
-        result = check_handoff(args.folder, args.checksum)
+        path = args.path.expanduser()
+        check = (
+            check_zip
+            if stat.S_ISREG(path.lstat().st_mode)
+            else handoff_check.check_handoff
+        )
+        result = check(path, args.checksum)
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 0 if result["status"] == "verified" else 1
 
@@ -558,7 +640,7 @@ def run_command(args):
     if (
         command in ("check-archives", "resume-checks")
         or (command == "protect" and args.protection_command == "run")
-        or (command == "handoff" and args.handoff_command == "run")
+        or (command == "handoff" and args.handoff_command in ("run", "zip"))
     ) and result["status"] != "complete":
         return 1
     return 0

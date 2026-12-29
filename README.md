@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![CI](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml/badge.svg)](https://github.com/Sebby1770/file-organiser/actions/workflows/ci.yml)
 
-**Find earlier edits, protect your projects and deliver verified files to clients. Everything runs locally.**
+**Find earlier edits, protect your projects and get client feedback on verified files. Everything runs locally.**
 
 [Try a client handoff](https://sebby1770.github.io/file-organiser/handoff.html) · [Download the sample press kit](https://sebby1770.github.io/file-organiser/File-Organiser-Press-Kit.zip) · [Delivery guide](HANDOFFS.md)
 
@@ -26,15 +26,17 @@ Product site: [sebby1770.github.io/file-organiser](https://sebby1770.github.io/f
 
 ## Client handoffs
 
-Send the final cut and credits while keeping the rest of a project private. In the [desktop source preview](#run-the-source-preview), open **Handoffs → Explore sample**. Select a few files, add a note and choose **Prepare for review**. Review every outgoing path before approving the copy. Sample packages are temporary.
+Your client approves the credits and the cover image, but asks for a wider crop of one photo. File Organiser turns that request into a new draft with just the photo. The original delivery stays intact.
 
-![A client handoff with three selected files from a sample project](evidence/handoff-compose.png)
+![A client reviewing a local image and requesting a wider crop](evidence/client-review.png)
 
-A finished package holds the selected files, a portable HTML receipt and a JSON manifest. Send the whole folder through your own channel and send the manifest checksum separately. The app leaves your originals in place. It does not encrypt the delivery or strip metadata.
+1. **Send a verified ZIP.** In the [desktop source preview](#run-the-source-preview), open **Handoffs → Explore sample** or select a scanned project. Review the outgoing paths, approve a copy and choose **Create verified ZIP**. Share the package yourself and send the Delivery.json checksum separately.
+2. **Review it offline.** [Open the sample receipt](https://sebby1770.github.io/file-organiser/handoff.html) and unzip the [press kit](https://sebby1770.github.io/file-organiser/File-Organiser-Press-Kit.zip). Choose the extracted **Files** folder. Preview the artwork, approve individual files or request changes and download a small JSON reply. No account or upload is required.
+3. **Prepare the next cut.** In [Feedback](evidence/feedback-inbox.png), preview a returned reply against the original delivery before saving it. After editing, run a full scan. Choose **Prepare requested changes** to select the eligible files for a fresh approval. To try this with temporary files, finish a sample delivery and choose **Try sample feedback**.
 
-- **Try it as a recipient.** [Open the press kit receipt](https://sebby1770.github.io/file-organiser/handoff.html), download the ZIP and extract it. Choose its **Files** folder to check browser-visible files locally. Edit a copy of the introduction and check again to see the difference.
-- **Check an unfamiliar package first.** Use **Handoffs → Verify a package** with a trusted checksum from the sender. The desktop and CLI check the manifest, receipt and file bytes without executing package code. This cannot prove the sender’s identity or the safety of the contents.
-- **Automate a delivery.** The [handoff guide](HANDOFFS.md) covers exact path lists, approval, resuming a copy and checking a package without a project database. Use a destination that supports hard links. A handoff does not count toward archive coverage.
+For unfamiliar packages, use **Handoffs → Verify a package** with the trusted checksum before opening the receipt. It checks folders and ZIPs without executing package code or extracting the ZIP. Files retain their embedded metadata. Packages are unencrypted and reviewer names are self-reported.
+
+[Delivery guide and CLI](HANDOFFS.md) · [Sender screenshot](evidence/handoff-compose.png) · [How to reproduce the walkthrough](evidence/README.md#client-delivery)
 
 ## Studio library
 

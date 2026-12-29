@@ -170,7 +170,8 @@ def _documents(plan):
     manifest = _manifest(plan)
     # The separately shared manifest checksum covers the receipt as well as payloads.
     # Keep that checksum out of the receipt to avoid a circular dependency.
-    receipt = receipt_html(manifest).encode()
+    # Resume older approved plans with the exact version of the receipt they reviewed.
+    receipt = receipt_html(manifest, feedback="review_token" in plan).encode()
     manifest["receipt"] = {
         "size": len(receipt),
         "sha256": hashlib.sha256(receipt).hexdigest(),
@@ -324,6 +325,9 @@ class HandoffService:
                 source = _source(root, row["source"])
                 row["sha256"], row["chunks"] = _stream(source, row["stamp"], cancelled)
                 progress(i)
+            from .handoff_reviews import review_token
+
+            plan["review_token"] = review_token(_manifest(plan))
             docs = _documents(plan)
             plan["documents"] = {
                 name: hashlib.sha256(content).hexdigest()
@@ -334,8 +338,8 @@ class HandoffService:
                 raise ValueError("Insufficient space for the delivery and receipt.")
             raw = _json(plan)
             self.store.execute(
-                """INSERT INTO handoffs(id,project,created,title,files,bytes,plan,plan_digest,status)
-                VALUES(?,?,?,?,?,?,?,?,'planned')""",
+                """INSERT INTO handoffs(id,project,created,title,files,bytes,plan,plan_digest,status,review_token)
+                VALUES(?,?,?,?,?,?,?,?,'planned',?)""",
                 (
                     key,
                     project,
@@ -345,6 +349,7 @@ class HandoffService:
                     size,
                     raw,
                     hashlib.sha256(raw.encode()).hexdigest(),
+                    plan["review_token"],
                 ),
             )
         return self.detail(key)
