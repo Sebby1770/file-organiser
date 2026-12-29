@@ -6,9 +6,19 @@ A studio can review what changed, choose a set of deliverables, approve a new ar
 
 ## Client delivery
 
-[Compose a handoff](handoff-compose.png) · [Offline receipt](handoff-receipt.png) · [Try the press kit](https://sebby1770.github.io/file-organiser/handoff.html)
+[Compose a handoff](handoff-compose.png) · [Review the artwork](client-review.png) · [Feedback inbox](feedback-inbox.png) · [Try the press kit](https://sebby1770.github.io/file-organiser/handoff.html)
 
-The sender screenshot shows three synthetic selections. The recipient screenshot uses a separate public press kit with real project assets. Run `python scripts/build_handoff_demo.py --check` to validate the published example against its original assets, the receipt renderer and the independent checker.
+The gallery and inbox show opposite ends of one test delivery. Two files were approved. The client asked for a wider crop of `og.png`. After a restart, the sender opened the saved reply and prepared a draft with only that file. The [public receipt](https://sebby1770.github.io/file-organiser/handoff.html) uses a separate sample. Run `python scripts/build_handoff_demo.py --check` to check the public ZIP, its extracted files, the receipt and the original assets.
+
+To reproduce the desktop and offline browser test, use the [source setup](../README.md#run-the-source-preview), Node.js 22 or later and Chrome. From the repository root in a POSIX shell, run
+
+```sh
+test_dir="$(mktemp -d)"
+npm install --prefix "$test_dir" --no-package-lock --no-save --ignore-scripts playwright@1.66.1
+NODE_PATH="$test_dir/node_modules" CHROME_CHANNEL=chrome CAPTURE_EXCHANGE=1 node scripts/smoke_exchange.cjs
+```
+
+The test uses a temporary project and library. It captures the gallery and inbox under `output/playwright/` and fails if the offline receipt requests a network resource.
 
 ## Explore six projects
 

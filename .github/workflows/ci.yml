@@ -59,10 +59,13 @@ jobs:
         with:
           node-version: "22"
       - name: Test project history and public Studio demo
-        run: node --test tests/storage_project.test.cjs tests/studio.test.cjs tests/receipt.test.cjs tests/handoff.test.cjs
+        run: node --test tests/storage_project.test.cjs tests/studio.test.cjs tests/receipt.test.cjs tests/handoff.test.cjs tests/feedback.test.cjs
       - name: Check desktop and site
         run: |
           node --check file_organiser/static/handoff.js
+          node --check file_organiser/static/handoff-feedback.js
+          node --check file_organiser/static/handoff-inbox.js
+          node --check scripts/smoke_exchange.cjs
           node --check file_organiser/static/handoff-receipt.js
           node --check file_organiser/static/protection.js
           node --check file_organiser/static/library.js
@@ -71,6 +74,14 @@ jobs:
           node --check file_organiser/static/portable.js
           python scripts/build_handoff_demo.py --check
           python scripts/check_site.py
+      - name: Test a complete offline client review in Chrome
+        timeout-minutes: 5
+        env:
+          CHROME_CHANNEL: chrome
+        run: |
+          python -m pip install .
+          npm install --prefix "$RUNNER_TEMP/exchange" --no-package-lock --no-save --ignore-scripts playwright@1.66.1
+          NODE_PATH="$RUNNER_TEMP/exchange/node_modules" node scripts/smoke_exchange.cjs
       - name: Build standalone kit
         run: python scripts/build_review_kit.py
       - uses: actions/upload-artifact@v4

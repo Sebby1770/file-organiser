@@ -38,6 +38,7 @@
         <button data-ho-tab="compose">Compose</button>
         <button data-ho-tab="history">Recent</button>
         <button data-ho-tab="detail" hidden>Review</button>
+        <button data-ho-tab="replies">Feedback</button>
         <button data-ho-tab="verify">Verify a package</button>
       </nav>
       <p id="ho-demo" class="ho-note" hidden>Sample library · These tiny files are stand-ins. Packages stay in temporary storage until you quit.</p>
@@ -109,15 +110,34 @@
       </div>
       <section id="ho-history" class="sheet-card" hidden><h2>Recent handoffs</h2><p class="meta">The last 30 plans in this library. Status reflects the last copy operation.</p><div id="ho-events"></div></section>
       <section id="ho-detail" hidden></section>
+      <section id="ho-replies" hidden>
+        <div class="ho-inbox">
+          <div class="sheet-card">
+            <p class="eyebrow">Client feedback</p>
+            <h2>Review inbox</h2>
+            <p class="meta">Open the JSON your client downloaded from their receipt. Preview the decisions before saving them here.</p>
+            <div id="ho-drop">
+              <input type="file" hidden id="ho-upload" accept=".json,application/json">
+              <button class="btn" id="ho-import">Open review file</button>
+              <small>or drop one JSON file here · up to 1 MiB</small>
+            </div>
+            <div class="ho-line"><h3>Recently saved</h3><button class="quiet" id="ho-inbox-refresh">Refresh</button></div>
+            <div id="ho-inbox-list"></div>
+          </div>
+          <div id="ho-letter" class="sheet-card" tabindex="-1"></div>
+        </div>
+      </section>
       <section id="ho-verify" class="sheet-card" hidden>
         <h2>Verify a package</h2>
-        <p class="meta">Check an extracted package against a trusted Delivery.json checksum. Files stay on this device. No package code runs.</p>
+        <p class="meta">Check a delivery folder or a File Organiser ZIP using a trusted Delivery.json checksum. Verification runs locally without extracting files or running package code.</p>
         <p id="ho-verify-demo" hidden>Open a finished sample in Recent to verify it. Return to your library to check another folder.</p>
         <form id="ho-verify-form" class="ho-fields">
-          <div><label for="ho-path">Package folder containing Delivery.json</label>
-            <div class="ho-input"><input id="ho-path" required placeholder="Choose a folder"><button type="button" class="btn ghost" id="ho-choose-folder">Browse</button></div>
+          <div><label for="ho-path">Package folder or ZIP file</label>
+            <div class="ho-input"><input id="ho-path" required placeholder="Choose a folder or ZIP">
+              <button type="button" class="btn ghost" id="ho-choose-folder">Choose folder</button>
+              <button type="button" class="btn ghost" id="ho-choose-zip">Choose ZIP</button></div>
           </div>
-          <label>SHA-256 from a separate, trusted channel<input id="ho-checksum" placeholder="64 hexadecimal characters" required autocomplete="off" spellcheck="false"></label>
+          <label>Delivery.json SHA-256 from a separate, trusted channel<input id="ho-checksum" placeholder="64 hexadecimal characters" required autocomplete="off" spellcheck="false"></label>
           <button id="ho-check" class="btn">Verify files</button>
         </form>
         <div id="ho-result" role="status"></div>
@@ -611,6 +631,12 @@
     </form>
     <p role="alert"></p>
   </dialog>
+  <dialog class="studio-dialog" id="ho-zip-confirm" aria-labelledby="ho-zip-title">
+    <p class="eyebrow">Portable copy</p><h2 id="ho-zip-title">Create a verified ZIP?</h2>
+    <p id="ho-zip-text"></p><p id="ho-zip-target" class="meta"></p>
+    <p>This ZIP is unencrypted and uses roughly the same space as the folder. Existing files stay untouched. An existing matching ZIP will be checked again.</p>
+    <div class="dialog-actions"><button class="btn ghost" data-dismiss autofocus>Cancel</button><button class="btn" id="ho-zip-start">Create and check ZIP</button></div>
+  </dialog>
   <dialog class="studio-dialog" id="ho-repeat" aria-labelledby="ho-repeat-title">
     <p class="eyebrow">New handoff</p><h2 id="ho-repeat-title">Reuse this selection?</h2>
     <p id="ho-repeat-summary"></p>
@@ -764,6 +790,7 @@
   <script src="/portable.js"></script>
   <script src="/protection.js"></script>
   <script src="/library.js"></script>
+  <script src="/handoff-inbox.js"></script>
   <script src="/handoff.js"></script>
   <script src="/projects.js"></script>
 </body>

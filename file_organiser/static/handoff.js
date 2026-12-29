@@ -50,7 +50,17 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     if (!data.ok) throw Error(data.error);
     return data;
   }
+  const inbox = createReviewInbox({
+    get,
+    read,
+    fail,
+    formatDate,
+    openDetail,
+    post: (body) => call({ ...body, sample }),
+    revise: (response) => reuse({ id: response.run, title: response.title }, response),
+  });
   function switchTo(name) {
+    if (name === "replies") inbox.refresh();
     get("error").hidden = true;
     section = name;
     for (const tab of tabs) {
@@ -310,12 +320,19 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     });
   };
 
-  async function reuse(data) {
+  async function reuse(data, response) {
     const version = ++requestVersion;
     try {
-      const fresh = await read({ repeat: data.id });
+      const [fresh, delivery] = await Promise.all([
+        read({ repeat: data.id, response: response?.id || "" }),
+        response ? read({ id: data.id }) : data,
+      ]);
       if (version !== requestVersion) return;
+      get("repeat-title").textContent = response
+        ? "Prepare requested changes?"
+        : "Reuse this selection?";
       get("repeat-summary").textContent =
+        (response ? "Requested by " + response.reviewer + ". " : "") +
         plural(fresh.rows.length) +
         " still available for selection. This replaces your draft with current versions of those files. Review them again before copying.";
       get("repeat-excluded").hidden = !fresh.skipped.length;
@@ -334,11 +351,11 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
           return;
         }
         fresh.rows.forEach((row) => chosen.set(row.path, row));
-        get("layout").value = data.layout;
+        get("layout").value = delivery.layout;
         selectedOnly = true;
         list(0);
         get("caution").textContent =
-          "Selection from " +
+          (response ? "Changes requested by " + response.reviewer + " for " : "Selection from ") +
           data.title +
           ". These are current versions. Review their contents before sharing.";
         get("tabs").scrollIntoView({ block: "nearest" });
@@ -349,7 +366,7 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     }
   }
 
-  async function openDetail(id) {
+  async function openDetail(id, archive) {
     const version = ++requestVersion;
     try {
       const data = await read({ id });
@@ -394,11 +411,11 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
           : "") +
         (plan.error ? '<p class="ho-flag">' + esc(plan.error) + "</p>" : "") +
         (complete
-          ? "<p>Copied and read back. Share the whole folder, including <strong>Start here.html</strong> and <strong>Delivery.json</strong>. Keep a separate backup.</p>" +
-            '<button class="btn" id="ho-reveal">Show package folder</button><p>Send the Delivery.json checksum separately so the recipient can verify the files independently.</p>' +
+          ? '<div class="studio-actions"><button class="btn" id="ho-zip">Create verified ZIP</button><button class="quiet" id="ho-reveal">Show package folder</button></div><div id="ho-zip-result" role="status"></div>' +
+            "<p>Share the ZIP or the complete folder. Send the <strong>Delivery.json checksum</strong> separately so your client can check it before opening files.</p>" +
             "<code>" +
             esc(plan.checksum) +
-            '</code><div class="studio-actions"><button class="btn ghost" id="ho-copy">Copy checksum</button><button class="quiet" id="ho-recheck">Verify this package</button></div><button class="btn ghost" id="ho-reuse">Reuse selection</button>'
+            '</code><div class="studio-actions"><button class="btn ghost" id="ho-copy">Copy checksum</button><button class="quiet" id="ho-recheck">Verify this package</button></div><button class="btn ghost" id="ho-reuse">Reuse selection</button><div id="ho-feedback-links"></div>'
           : '<p class="meta">' +
             plan.completed +
             " of " +
@@ -503,6 +520,60 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
       get("find").oninput();
       if (complete) {
         get("reuse").onclick = () => reuse(data);
+        get("zip").onclick = () => {
+          get("zip-text").textContent =
+            data.title + " · " + plural(data.files) + " · " + fmt(data.bytes);
+          get("zip-target").textContent = data.target + ".zip";
+          get("zip-start").onclick = () => {
+            get("zip-confirm").close();
+            start("zip", { run: id, checksum: data.checksum });
+          };
+          get("zip-confirm").showModal();
+        };
+        if (archive?.id === id) {
+          const result = get("zip-result");
+          result.className = "ho-zip";
+          result.innerHTML =
+            "<strong>" +
+            (archive.reused ? "Existing ZIP verified" : "ZIP created and verified") +
+            " · " +
+            fmt(archive.archive_bytes) +
+            "</strong><small>" +
+            esc(archive.path) +
+            "</small>" +
+            '<div class="studio-actions"><button id="ho-show-zip" class="btn ghost">Show ZIP</button><button class="quiet" id="ho-check-zip">Check ZIP again</button></div>' +
+            "<details><summary>ZIP file SHA-256</summary><code>" +
+            esc(archive.archive_sha256) +
+            "</code></details>";
+          get("show-zip").onclick = () =>
+            call({ action: "handoff-reveal", sample, run: id, container: "zip" }).catch(fail);
+          get("check-zip").onclick = () => start("check", { run: id, container: "zip" });
+        }
+        if (data.review_token) {
+          const links = get("feedback-links");
+          links.innerHTML =
+            '<h3>Client feedback</h3><p class="meta">Ask your client to extract the package, review the files in Start here.html and send back the downloaded JSON.</p>' +
+            '<div class="studio-actions"><button id="ho-see-replies" class="quiet">Open feedback (' +
+            data.responses.length +
+            ")</button>" +
+            (sample
+              ? '<button id="ho-demo-reply" class="btn ghost">Try sample feedback</button>'
+              : "") +
+            "</div>";
+          get("see-replies").onclick = () => {
+            switchTo("replies");
+            if (data.responses.length) inbox.show(data.id, data.responses[0].id);
+            else {
+              inbox.reset();
+              inbox.refresh();
+            }
+          };
+          if (sample)
+            get("demo-reply").onclick = () => {
+              switchTo("replies");
+              inbox.example(data);
+            };
+        }
         get("reveal").onclick = () => call({ action: "handoff-reveal", sample, run: id }).catch(fail);
         get("copy").onclick = async () => {
           try {
@@ -543,7 +614,11 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     switchTo("verify");
     get("result").innerHTML =
       '<div class="ho-note"><p class="eyebrow">' +
-      (data.status === "verified" ? "Files match" : "Needs attention") +
+      (data.status === "verified"
+        ? data.container === "zip"
+          ? "ZIP verified"
+          : "Files match"
+        : "Needs attention") +
       "</p><h3>" +
       esc(data.title) +
       "</h3><p>" +
@@ -559,7 +634,15 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
       " extra</p>" +
       '<p class="meta">This checks files and the receipt against the manifest. It cannot confirm who sent them or whether they are safe to open.</p><code>' +
       esc(data.checksum) +
-      "</code></div>" +
+      "</code>" +
+      (data.container === "zip"
+        ? "<details><summary>ZIP file SHA-256 · " +
+          fmt(data.archive_bytes) +
+          "</summary><code>" +
+          esc(data.archive_sha256) +
+          "</code></details>"
+        : "") +
+      "</div>" +
       data.issues
         .map(
           (i) =>
@@ -579,6 +662,10 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     start("check", { path: get("path").value, checksum: get("checksum").value.trim() });
   };
   get("verify-form").oninput = () => get("result").replaceChildren();
+  get("choose-zip").onclick = () => {
+    get("result").replaceChildren();
+    pickFolder(get("path"), true).catch(fail);
+  };
   get("choose-folder").onclick = () => {
     get("result").replaceChildren();
     pickFolder(get("path")).catch(fail);
@@ -586,6 +673,7 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
   get("browse").onclick = () => pickFolder(get("dest")).catch(fail);
   function controls() {
     const locked = busy || !!pending;
+    inbox.setLocked(locked);
     for (const id of [
       "new",
       "refresh",
@@ -594,6 +682,8 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
       "check",
       "approve",
       "recheck",
+      "zip",
+      "check-zip",
       "reuse",
       "project",
     ]) {
@@ -640,9 +730,12 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     controls();
     if (busy) {
       const message =
-        { plan: "Reading selected files", run: "Copying and verifying", check: "Checking the package" }[
-          pending?.action
-        ] || "Project operation in progress";
+        {
+          plan: "Reading selected files",
+          run: "Copying and verifying",
+          check: "Checking the package",
+          zip: "Preparing and checking the ZIP",
+        }[pending?.action] || "Project operation in progress";
       get("progress").querySelector("p").textContent =
         message + (task.observed ? " · " + plural(task.observed) + " processed" : "…");
     }
@@ -656,7 +749,7 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
       return fail(Error(task.error));
     }
     if (previous.action === "check") showResult(task.result);
-    else openDetail(task.result.id);
+    else openDetail(task.result.id, previous.action === "zip" ? task.result : null);
   }
   for (const tab of tabs)
     tab.onclick = () => {
@@ -670,6 +763,7 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     load(id, true);
   }
   function changeLibrary(value, id = "") {
+    inbox.reset();
     sample = value;
     get("sample").textContent = sample ? "Return to my library" : "Explore sample";
     get("demo").hidden = get("verify-demo").hidden = !sample;
@@ -695,7 +789,7 @@ function createHandoffWorkspace({ el, call, refresh, pickFolder, plural, formatD
     }
   };
   get("new").onclick = () => newPlan(source?.id);
-  get("refresh").onclick = () => load();
+  get("refresh").onclick = () => (section === "replies" ? inbox.refresh() : load());
   return {
     update,
     show(visible, id) {

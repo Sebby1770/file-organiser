@@ -73,3 +73,15 @@ def test_receipt_embeds_hash_pinned_assets_and_no_external_resources():
     assert "webkitdirectory" in page and 'name="robots" content="noindex"' in page
     assert page == receipt_html(data)
     assert "Download press kit" in receipt_html(data, demo=True)
+
+
+def test_pending_plans_keep_their_original_receipt_bytes():
+    # Snapshot from the last release of the read-only renderer.
+    legacy = receipt_html(manifest(), feedback=False)
+    assert sha256(legacy.encode()).hexdigest() == (
+        "15c7ed29e722d344044958864faef76befba6c87c7f71a359c8bcc087bf27050"
+    )
+    assert "data-token=" not in legacy
+    page = receipt_html(manifest())
+    assert re.search(r'<section id="feedback" data-token="[0-9a-f]{64}"', page)
+    assert "media-src blob:" in page and "connect-src 'none'" in page

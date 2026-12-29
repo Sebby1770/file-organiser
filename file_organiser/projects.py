@@ -108,10 +108,20 @@ class ProjectStore:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, created TEXT NOT NULL,
                     title TEXT NOT NULL, files INTEGER NOT NULL, bytes INTEGER NOT NULL,
                     plan TEXT NOT NULL, plan_digest TEXT NOT NULL, status TEXT NOT NULL,
-                    error TEXT NOT NULL DEFAULT '');
+                    review_token TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '');
+                CREATE TABLE IF NOT EXISTS handoff_reviews (
+                    handoff TEXT NOT NULL, id TEXT NOT NULL, created TEXT NOT NULL,
+                    reviewer TEXT NOT NULL, checked INTEGER NOT NULL,
+                    approved INTEGER NOT NULL, changes INTEGER NOT NULL, pending INTEGER NOT NULL,
+                    payload BLOB NOT NULL, PRIMARY KEY (handoff,id));
+                CREATE INDEX IF NOT EXISTS handoff_reviews_created
+                    ON handoff_reviews(handoff,created);
                 CREATE TABLE IF NOT EXISTS handoff_checkpoints (
                     handoff TEXT PRIMARY KEY, owner TEXT NOT NULL,
                     pending TEXT, written INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS handoff_zip_checkpoints (
+                    handoff TEXT PRIMARY KEY, plan_digest TEXT NOT NULL, destination TEXT NOT NULL,
+                    owner TEXT NOT NULL, stage TEXT NOT NULL, identity TEXT NOT NULL, digest TEXT);
                 CREATE INDEX IF NOT EXISTS handoffs_project ON handoffs(project,created);
                 CREATE TABLE IF NOT EXISTS protection_plans (
                     id TEXT PRIMARY KEY, created TEXT NOT NULL, updated TEXT NOT NULL,
@@ -131,6 +141,16 @@ class ProjectStore:
                     scan TEXT PRIMARY KEY, root TEXT NOT NULL, location TEXT NOT NULL,
                     scope TEXT NOT NULL, groups_json TEXT NOT NULL);
             """)
+            if not any(
+                r["name"] == "review_token"
+                for r in db.execute("PRAGMA table_info(handoffs)")
+            ):
+                db.execute(
+                    "ALTER TABLE handoffs ADD COLUMN review_token TEXT NOT NULL DEFAULT ''"
+                )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS handoffs_review_token ON handoffs(review_token)"
+            )
             # Preserve existing copy checkpoints from the single-table preview.
             if any(
                 r["name"] == "written"

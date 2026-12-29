@@ -18,6 +18,7 @@ if __package__ in (None, ""):
 
 from file_organiser.handoff_check import check_handoff
 from file_organiser.handoff_receipt import receipt_html
+from file_organiser.handoff_zip_check import check_zip
 from file_organiser.handoffs import HandoffService
 from file_organiser.projects import ProjectStore
 
@@ -33,8 +34,8 @@ DETAILS = {
     "sender": "Sebastian Forbes",
     "message": (
         "Inside you’ll find the app icon, a social preview and a short introduction.\n\n"
-        "To try a check, unzip the press kit from the File Organiser website and "
-        "choose its Files folder. Your files stay on your device."
+        "Unzip the press kit and choose its Files folder to check all three files. "
+        "Preview the artwork and try a review. Your files stay on your device."
     ),
 }
 ABOUT = """File Organiser
@@ -121,6 +122,9 @@ def check(site, folder, files):
     digest = hashlib.sha256(raw).hexdigest()
     if (site / CHECKSUM).read_text(encoding="ascii") != digest + "\n":
         raise ValueError("Published Delivery.json checksum differs from the ZIP.")
+    checked = check_zip(site / ARCHIVE, digest)
+    if checked["status"] != "verified" or checked["matched"] != len(files):
+        raise ValueError("The in-place ZIP check failed.")
     result = check_handoff(folder, digest)
     if result["status"] != "verified" or result["matched"] != len(files):
         raise ValueError("The independent delivery check failed.")

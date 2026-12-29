@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import http.client
 import json
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from zipfile import ZipFile
 
 
 def smoke_handoff(request, action):
@@ -87,6 +89,61 @@ def smoke_handoff(request, action):
         or json.loads(request("/api/projects/handoffs"))["history"]
     ):
         raise RuntimeError("Sample handoff verification or isolation failed")
+    export = action(
+        action="handoff-zip", run=plan["id"], checksum=review["checksum"], sample=True
+    )
+    path = target.with_suffix(".zip")
+    if (
+        export["status"] != "complete"
+        or Path(export["path"]) != path
+        or export["archive_sha256"] != hashlib.sha256(path.read_bytes()).hexdigest()
+    ):
+        raise RuntimeError("Verified sample ZIP was not published as expected")
+    with ZipFile(path) as archive:
+        contents = {
+            f"{target.name}/Delivery.json": manifest,
+            f"{target.name}/Start here.html": receipt,
+            f"{target.name}/Files/Trailer.mov": b"second cut" * 65536,
+        }
+        if sorted(archive.namelist()) != sorted(contents) or any(
+            archive.read(name) != data for name, data in contents.items()
+        ):
+            raise RuntimeError("Sample ZIP contains unreviewed or changed files")
+    checked_zip = action(
+        action="handoff-check", run=plan["id"], sample=True, container="zip"
+    )
+    if (
+        checked_zip["container"] != "zip"
+        or checked_zip["status"] != "verified"
+        or checked_zip["matched"] != 1
+        or checked_zip["archive_sha256"] != export["archive_sha256"]
+    ):
+        raise RuntimeError("Independent ZIP check failed")
+
+    reply = {
+        "format": "file-organiser-review-v1",
+        "token": review["review_token"],
+        "reviewer": "Example",
+        "message": "",
+        "checked": True,
+        "items": [{"index": 0, "decision": "changes", "note": "Shorter please"}],
+    }
+    payload = base64.b64encode(json.dumps(reply).encode("utf-8")).decode("ascii")
+    preview = action(action="feedback-preview", sample=True, payload=payload)["review"]
+    if preview["saved"] or preview["run"] != plan["id"] or preview["changes"] != 1:
+        raise RuntimeError("Review preview saved or matched the wrong delivery")
+    saved = action(
+        action="feedback-save", sample=True, payload=payload, digest=preview["id"]
+    )["review"]
+    revised = json.loads(
+        request(f"{route}&repeat={plan['id']}&response={preview['id']}")
+    )
+    if (
+        not saved["saved"]
+        or [row["path"] for row in revised["rows"]] != selected
+        or json.loads(request("/api/projects/handoffs?inbox=1"))["responses"]
+    ):
+        raise RuntimeError("Sample feedback isolation or revision selection failed")
 
 
 def smoke(binary, root):
@@ -357,7 +414,7 @@ def smoke(binary, root):
             raise RuntimeError("Protection report unavailable or not private")
         smoke_handoff(request, action)
         print(
-            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery, Studio, protection plans and client handoffs passed."
+            "Packaged scan, archive, verification, receipt, restore, offline rebuild, portable recovery, Studio, protection plans, client handoffs, verified ZIPs and feedback passed."
         )
     finally:
         if sys.platform == "win32":

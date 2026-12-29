@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Export verified ZIPs from completed deliveries, recover interrupted exports and check ZIPs in place using the original Delivery.json checksum.
+- Preview verified media, approve individual files and download comments from the offline receipt. Existing plans retain their original receipts.
+- Preview and save returned reviews in the local library. Start a new draft from just the requested changes in the latest full scan.
+- Added a complete Chrome test covering ZIP delivery, offline feedback and a revision after restarting the desktop app.
+
 - Added client handoffs in the desktop app and CLI. Select deliverables from a full scan, review paths and approve a resumable copy to a separate folder.
 - Added an offline browser receipt, independent package checks using a separately shared manifest checksum, and a downloadable press kit.
 - Marked targeted protection selections on archive receipts, including when reopened from a manifest.

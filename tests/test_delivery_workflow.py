@@ -145,3 +145,20 @@ def test_sample_boundary_and_task_scoped_pause(controller, tmp_path):
 def test_review_labels(name):
     assert review_reason(name)
     assert not review_reason("Final/Surf.mov")
+
+
+@pytest.mark.parametrize("action", ["feedback-preview", "feedback-save"])
+@pytest.mark.parametrize(
+    "payload, reason",
+    [
+        (None, "1 MiB"),
+        ({"file": "/local/reply.json"}, "1 MiB"),
+        ("A" * (4 * ((1024**2 + 2) // 3) + 1), "1 MiB"),
+        ("!invalid", "read that review"),
+        ("é", "read that review"),
+    ],
+)
+def test_inbox_rejects_invalid_transport(controller, action, payload, reason):
+    with pytest.raises(ValueError, match=reason):
+        controller.post(dict(action=action, payload=payload))
+    assert not controller.handoff_data({"inbox": "1"})["responses"]

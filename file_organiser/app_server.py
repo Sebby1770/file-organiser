@@ -463,7 +463,11 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
                             raise ValueError("Choose a completed delivery.")
                         plan = projects.handoff_data({"id":key, "sample":"1" if body.get("sample") is True else "0"})
                         target = Path(plan["target"])
-                        if plan["status"] != "complete" or not target.is_dir() or target.resolve() != target:
+                        archive = body.get("container") == "zip"
+                        if archive:
+                            target = target.with_suffix(".zip")
+                        if (plan["status"] != "complete" or target.resolve() != target or
+                                not (target.is_file() if archive else target.is_dir())):
                             raise ValueError("The completed delivery is unavailable.")
                         _reveal(target)
                         self._json({"ok":True})
@@ -1007,7 +1011,7 @@ def serve_app(host: str = "127.0.0.1", port: int = 8765, folder: Path | None = N
             self.server_name, self.server_port = self.server_address[:2]
 
     httpd = DesktopServer((host, port), Handler)
-    url = f"http://{host}:{port}"
+    url = f"http://{host}:{httpd.server_port}"
     print(f"File Organiser {__version__}  {url}")
     if open_browser:
         threading.Timer(0.4, lambda: webbrowser.open(url)).start()
